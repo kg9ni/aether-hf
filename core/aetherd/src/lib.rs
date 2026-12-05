@@ -11,6 +11,7 @@
 
 pub mod air;
 pub mod audio;
+pub mod bpq_share;
 pub mod busy;
 pub mod busy_trace;
 pub mod card;

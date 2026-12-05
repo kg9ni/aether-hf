@@ -2699,6 +2699,11 @@ impl<P: Ptt> Station<P> {
         if let Some(what) = self.pending.iter().find_map(holds_the_dial) {
             return Err(format!("{what} is waiting to go out on this frequency"));
         }
+        // linbpq may hold the shared HF radio on another INTERLOCK port while this
+        // modem is Idle (ADR-0146 / KG9NI: never cut a connection in progress).
+        if let Some(why) = crate::bpq_share::foreign_hf_busy() {
+            return Err(why);
+        }
         Ok(())
     }
 

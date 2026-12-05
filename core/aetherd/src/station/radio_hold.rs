@@ -32,8 +32,8 @@ pub(super) struct RadioHold {
 /// Why a `radio.hold` was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HoldRefusal {
-    /// The engine is in a call or session.
-    Busy(&'static str),
+    /// The engine is in a call or session, or another linbpq HF port owns the radio.
+    Busy(String),
     /// The radio is keyed.
     Transmitting,
     /// A host-owned call or session is under way.
@@ -108,15 +108,25 @@ impl<P: Ptt> Station<P> {
         }
         match self.state() {
             State::Idle => {}
-            State::Connecting => return Err(HoldRefusal::Busy("a call is under way")),
-            State::Connected => return Err(HoldRefusal::Busy("a session is under way")),
-            State::Disconnecting => return Err(HoldRefusal::Busy("a session is ending")),
+            State::Connecting => {
+                return Err(HoldRefusal::Busy("a call is under way".into()));
+            }
+            State::Connected => {
+                return Err(HoldRefusal::Busy("a session is under way".into()));
+            }
+            State::Disconnecting => {
+                return Err(HoldRefusal::Busy("a session is ending".into()));
+            }
         }
         if self
             .owner()
             .is_some_and(|who| who.kind == ConnectionKind::Host)
         {
             return Err(HoldRefusal::HostOwns);
+        }
+        // Another linbpq HF modem (Mercury, data2g, …) may already own the radio.
+        if let Some(why) = crate::bpq_share::foreign_hf_busy() {
+            return Err(HoldRefusal::Busy(why));
         }
         if let Some(lease) = &self.radio_hold.lease {
             if lease.owner == owner {
