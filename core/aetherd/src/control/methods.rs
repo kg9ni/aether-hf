@@ -97,6 +97,8 @@ pub fn is_mutating(method: &str) -> bool {
             | "frequency.set"
             | "scan.start"
             | "scan.stop"
+            | "radio.hold"
+            | "radio.release"
             | "rate.pin"
             | "share.include"
             | "varac.setup"
@@ -109,6 +111,7 @@ pub fn is_mutating(method: &str) -> bool {
 ///
 /// Held beside the station so `config.get`, `config.set` and `diagnostics` can reach it
 /// without the modem having to know what a configuration file or a log is.
+#[allow(clippy::struct_excessive_bools)] // separate watches (profiles, ptt rebuild, supervised, …)
 pub struct DaemonState {
     /// The current settings.
     pub config: crate::config::Config,
@@ -222,6 +225,9 @@ pub struct DaemonState {
     /// The audio is a simulated channel (`[sim]`, `--channel`) or a dry run: its sessions are
     /// a bench's, never sent to the project — CI and the harness would fill its folder.
     pub simulated: bool,
+    /// A live `config.set` (or profile load) changed `ptt.*`: the run loop rebuilds the
+    /// keying backend (ADR-0146).
+    pub ptt_rebuild: bool,
 }
 
 /// The network, for an upload.
@@ -276,6 +282,7 @@ impl DaemonState {
                 unix_ms(std::time::SystemTime::now()),
             ),
             simulated: false,
+            ptt_rebuild: false,
             device_list: crate::devices::DeviceList::default(),
             devices_told: 0,
             devices_last_told: None,
@@ -354,6 +361,19 @@ impl DaemonState {
     /// Whether the clients are owed a `profile` event, and forget that they were.
     pub fn take_profiles_changed(&mut self) -> bool {
         std::mem::take(&mut self.profiles_changed)
+    }
+
+    /// A change list touched `ptt.*`: ask the run loop to rebuild the keying backend
+    /// (ADR-0146).
+    pub fn note_ptt_rebuild(&mut self, changed: &[String]) {
+        if changed.iter().any(|key| key.starts_with("ptt.")) {
+            self.ptt_rebuild = true;
+        }
+    }
+
+    /// Whether the keying backend should be rebuilt, and clear the ask.
+    pub fn take_ptt_rebuild(&mut self) -> bool {
+        std::mem::take(&mut self.ptt_rebuild)
     }
 
     /// The host interface, as `status` reports it.
@@ -1254,6 +1274,7 @@ fn config_set<P: Ptt>(
         .filter(|key| !crate::config::Config::is_live(key))
         .collect();
     station.apply_live(&candidate);
+    settings.note_ptt_rebuild(&changed);
     settings.config = candidate;
     settings.note_profiles_changed();
 
@@ -1324,6 +1345,7 @@ fn debug_answer<P: Ptt>(
     Response::ok(id, json!({ "send": send, "answered": true }))
 }
 
+#[allow(clippy::too_many_lines)] // one match for every station method; helpers do the work
 fn dispatch_station<P: Ptt>(station: &mut Station<P>, request: &Request) -> Response {
     if let Some(refusal) = refused_before_transmitting(station, request) {
         return refusal;
@@ -1340,6 +1362,8 @@ fn dispatch_station<P: Ptt>(station: &mut Station<P>, request: &Request) -> Resp
         "frequency.set" => tune_to(station, request),
         "scan.start" => scan_start(station, request),
         "scan.stop" => scan_stop(station, request),
+        "radio.hold" => radio_hold(station, request),
+        "radio.release" => radio_release(station, request),
         "counters.reset" => {
             station.reset_counters();
             Response::ok(id, json!({ "counters": counters(station) }))
@@ -2026,6 +2050,57 @@ fn scan_stop<P: Ptt>(station: &mut Station<P>, request: &Request) -> Response {
     Response::ok(request.id.clone(), json!({ "stopped": stopped }))
 }
 
+/// `radio.hold {reason?}`: this connection holds the radio lease so a scanning host hears
+/// `PENDING` (ADR-0146).
+fn radio_hold<P: Ptt>(station: &mut Station<P>, request: &Request) -> Response {
+    let id = request.id.clone();
+    let Some(owner) = request.connection else {
+        return Response::failed(
+            id,
+            ApiError::new(
+                "unsupported",
+                "A radio lease needs a WebSocket connection to belong to.",
+                false,
+            ),
+        );
+    };
+    let reason = request
+        .params
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    match station.radio_hold(owner, reason) {
+        Ok(radio) => Response::ok(id, radio),
+        Err(refusal) => Response::failed(
+            id,
+            ApiError::new(refusal.code(), refusal.message(), true),
+        ),
+    }
+}
+
+/// `radio.release`: clear a lease this connection holds (ADR-0146).
+fn radio_release<P: Ptt>(station: &mut Station<P>, request: &Request) -> Response {
+    let id = request.id.clone();
+    let Some(owner) = request.connection else {
+        return Response::failed(
+            id,
+            ApiError::new(
+                "unsupported",
+                "A radio lease needs a WebSocket connection to belong to.",
+                false,
+            ),
+        );
+    };
+    let released = station.radio_release(owner);
+    Response::ok(
+        id,
+        json!({
+            "released": released,
+            "radio": station.radio_hold_status(),
+        }),
+    )
+}
+
 /// A probe (ADR-0006): the question a session would answer, without the session.
 fn probe<P: Ptt>(station: &mut Station<P>, params: &Value, id: Option<String>) -> Response {
     let Some(remote) = params.get("remote").and_then(Value::as_str) else {
@@ -2606,9 +2681,10 @@ fn status_object<P: Ptt>(
     });
     // the radio still transmitting after its release, while it is, and its power setting
     // against Setup's, where the keying can ask (ADR-0143); outside the literal, which is at
-    // json!'s recursion limit
+    // json!'s recursion limit — and the control-API radio lease (ADR-0146)
     status["radio_stuck"] = json!(station.radio_stuck());
     status["power"] = station.power_status();
+    status["radio"] = station.radio_hold_status();
     status
 }
 
@@ -4124,6 +4200,51 @@ mod tests {
             before,
             "listed on the caller's thread"
         );
+    }
+
+    #[test]
+    fn a_radio_lease_needs_a_connection_and_shows_in_status() {
+        // ADR-0146
+        use crate::control::protocol::{ConnectionId, ConnectionKind};
+        let mut station = station();
+        let owner = ConnectionId {
+            id: 9,
+            kind: ConnectionKind::Control,
+        };
+        let ask = |station: &mut Station<NullPtt>, method: &str, connection: Option<ConnectionId>| {
+            dispatch(
+                station,
+                &Request {
+                    id: Some("1".into()),
+                    method: method.to_owned(),
+                    params: json!({"reason": "outbound"}),
+                    connection,
+                },
+            )
+        };
+        assert!(is_mutating("radio.hold"));
+        assert!(is_mutating("radio.release"));
+        let post = ask(&mut station, "radio.hold", None);
+        assert_eq!(post.error.expect("refused").code, "unsupported");
+        let held = ask(&mut station, "radio.hold", Some(owner));
+        assert!(held.ok, "{held:?}");
+        let radio = held.result.expect("radio");
+        assert_eq!(radio["held"], true);
+        assert_eq!(radio["by"], 9);
+        assert_eq!(radio["reason"], "outbound");
+        assert_eq!(station.take_radio_hold_news(), [true]);
+        let status = call(&mut station, "status", json!({}));
+        assert_eq!(status.result.expect("status")["radio"]["held"], true);
+        let other = ConnectionId {
+            id: 10,
+            kind: ConnectionKind::Control,
+        };
+        let busy = ask(&mut station, "radio.hold", Some(other));
+        assert_eq!(busy.error.expect("busy").code, "busy");
+        let released = ask(&mut station, "radio.release", Some(owner));
+        assert_eq!(released.result.expect("ok")["released"], true);
+        assert_eq!(station.take_radio_hold_news(), [false]);
+        assert_eq!(station.radio_hold_status()["held"], false);
     }
 
     #[test]

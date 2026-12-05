@@ -357,6 +357,7 @@ impl Profile {
             PttConfig::None
             | PttConfig::Rigctld { .. }
             | PttConfig::Flrig { .. }
+            | PttConfig::FlrigDial { .. }
             | PttConfig::Host { .. }
             | PttConfig::Cm108 { device: None, .. } => {}
         }

@@ -30,6 +30,7 @@ mod gaps;
 mod host;
 mod keyed_audio;
 mod latency;
+mod radio_hold;
 mod radio_mode;
 mod radio_reads;
 mod reserve;
@@ -49,6 +50,7 @@ pub use datagrams::{
 pub use fieldtest::{Rung, Step, TestPlan, TestRun, Transfer};
 pub use gaps::Learned as LearnedGap;
 pub use host::HostPresence;
+pub use radio_hold::HoldRefusal;
 
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
@@ -1337,6 +1339,8 @@ pub struct Station<P: Ptt> {
     /// The station's callsigns and the programs' claims on them; whose session is whose
     /// (ADR-0106).
     claims: claims::Claims,
+    /// A control-API radio lease that parks a scanning host (ADR-0146).
+    radio_hold: radio_hold::RadioHold,
     /// Counters, for display.
     pub stats: StationStats,
 }
@@ -1490,6 +1494,7 @@ impl<P: Ptt> Station<P> {
             gaps: gaps::LearnedGaps::default(),
             host: host::Host::default(),
             claims: claims::Claims::new(&config.callsign),
+            radio_hold: radio_hold::RadioHold::default(),
             stats: StationStats::default(),
             config,
         };
@@ -1904,8 +1909,30 @@ impl<P: Ptt> Station<P> {
     pub fn can_tune(&self) -> bool {
         self.ptt.can_tune()
     }
+}
 
+impl Station<Box<dyn crate::ptt::Ptt>> {
+    /// Replace the keying backend after a live `config.set` of `ptt.*` (ADR-0146).
+    ///
+    /// Releases any keyed transmission first. The old interface is dropped; a sticky `FLRig`
+    /// after `ptt.kind = "none"` or `"flrig_dial"` is what this avoids.
+    pub fn replace_ptt(&mut self, new: Box<dyn crate::ptt::Ptt>) {
+        let max = self.ptt.max_key_s;
+        let trips = self.ptt.trips;
+        let _ = self.ptt.unkey(self.now());
+        let mut watchdog = crate::ptt::PttWatchdog::new(new, max);
+        watchdog.trips = trips;
+        self.ptt = watchdog;
+        self.note(
+            "ptt",
+            &format!("keying is now {}", self.ptt.describe()),
+        );
+    }
+}
+
+impl<P: Ptt> Station<P> {
     // ── commands ──────────────────────────────────────────────────────
+
 
     /// Call a station, as this station's first callsign.
     ///
@@ -2395,6 +2422,10 @@ impl<P: Ptt> Station<P> {
         // who keys first: while the host program does, none of the rules settings acts, and
         // nothing is answered with none attached
         self.config.keyed_by_host = matches!(config.ptt, crate::config::PttConfig::Host { .. });
+        self.config.key_lead_s = match &config.ptt {
+            crate::config::PttConfig::Host { lead_ms } => f64::from(*lead_ms) / 1000.0,
+            _ => StationConfig::default().key_lead_s,
+        };
         self.config.external_port = config.external_port();
         self.config.program_scans = config.host.scans;
         self.config.rig_mode = config.radio.rig_mode;

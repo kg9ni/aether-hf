@@ -47,6 +47,14 @@ pub enum PttConfig {
         #[serde(default = "default_flrig")]
         address: String,
     },
+    /// `FLRig` for the dial only: VOX (`SignaLink`) keys from audio, so Aether never calls
+    /// `rig.set_ptt` and does not fight linbpq's `PTT FLRIG` (ADR-0146).
+    #[serde(rename = "flrig_dial")]
+    FlrigDial {
+        /// Where it is listening; conventionally `127.0.0.1:12345`.
+        #[serde(default = "default_flrig")]
+        address: String,
+    },
     /// The radio's own command set — CAT — over its serial port.
     ///
     /// The port that carries CAT is usually the one a rig-control program would want too,
@@ -1008,7 +1016,7 @@ pub struct Config {
 /// step that changes nothing) so that version starts from the copy kept before the file was
 /// brought forward, and the shell's restore puts that copy back (beta.57), rather than the
 /// station refusing to start.
-pub const SCHEMA_VERSION: u32 = 17;
+pub const SCHEMA_VERSION: u32 = 18;
 
 /// The version a file is when it does not say: the first one shipped.
 pub(crate) const fn first_schema() -> u32 {
@@ -1037,6 +1045,7 @@ pub const MIGRATIONS: &[Migration] = &[
     identify_by,
     scanning_program,
     rig_mode,
+    flrig_dial,
 ];
 
 /// Schema 1 → 2, the tone floor (ADR-0013): `radio.max_mode` numbers the rungs of the air's
@@ -1165,6 +1174,11 @@ fn host_keying(_table: &mut toml::Table) {}
 /// Schema 8 → 9, keying through `FLRig`: nothing moves — `[ptt] kind = "flrig"` is a new
 /// choice, and the step is for going back, as the two before it (`<name>.bak-v8`).
 fn flrig_keying(_table: &mut toml::Table) {}
+
+/// Schema 17 → 18, dial without keying through `FLRig` (ADR-0146): nothing moves —
+/// `[ptt] kind = "flrig_dial"` is a new choice, and the step is for going back
+/// (`<name>.bak-v17`).
+fn flrig_dial(_table: &mut toml::Table) {}
 
 /// Schema 9 → 10, the answer gap (ADR-0036): nothing moves — `radio.answer_gap_ms` is a new
 /// key with a default that answers as before, and the step is for going back
@@ -1714,6 +1728,18 @@ pub const LIVE_KEYS: &[&str] = &[
     "radio.rig_mode",
     // read at the next frame that may be a call
     "host.scans",
+    // the keying backend is rebuilt on the run loop (ADR-0146)
+    "ptt.kind",
+    "ptt.address",
+    "ptt.port",
+    "ptt.line",
+    "ptt.protocol",
+    "ptt.baud",
+    "ptt.civ_address",
+    "ptt.source",
+    "ptt.device",
+    "ptt.gpio",
+    "ptt.lead_ms",
     "record.auto",
     "record.notes",
     "record.send_to_project",
@@ -1919,7 +1945,7 @@ pub const EXAMPLE: &str = r#"# Aether HF station configuration.
 # station on the default sound card, which is a good way to listen before transmitting.
 
 # The shape of this file. Leave it: a newer aetherd uses it to bring the file forward.
-schema_version = 17
+schema_version = 18
 
 # Up to nine characters of letters, digits, - and /: an SSID (KK4ODA-1) or a suffix
 # (KK4ODA/P) is part of it. A host program that names its own callsign is answered to too.
@@ -1961,6 +1987,8 @@ tx_level = 0.25
 # lead_ms = 150                       # PTT ON to the first audio: the host's time to key
 # kind = "flrig"                      # FLRig's XML-RPC server: keying, the dial and tuning
 # address = "127.0.0.1:12345"         # through the program a host program can tune by too
+# kind = "flrig_dial"                 # FLRig for the dial only; VOX keys (ADR-0146)
+# address = "127.0.0.1:12345"
 kind = "rigctld"                      # Hamlib's rig control daemon
 address = "127.0.0.1:4532"
 
@@ -2200,6 +2228,18 @@ mod tests {
             elsewhere.ptt,
             PttConfig::Flrig {
                 address: "192.168.1.20:12345".into()
+            }
+        );
+
+        // dial through FLRig, VOX keys (ADR-0146)
+        let dial = Config::parse(
+            "callsign = \"W4ODA\"\n[ptt]\nkind = \"flrig_dial\"\naddress = \"127.0.0.1:12345\"\n",
+        )
+        .expect("flrig_dial");
+        assert_eq!(
+            dial.ptt,
+            PttConfig::FlrigDial {
+                address: "127.0.0.1:12345".into()
             }
         );
 

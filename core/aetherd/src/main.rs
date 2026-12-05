@@ -813,6 +813,31 @@ fn sync_kiss(station: &mut Station<Box<dyn Ptt>>, daemon: &mut DaemonState) {
 /// How often a KISS port that would not open is tried again.
 const KISS_RETRY: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// Rebuild the keying backend after a live `config.set` of `ptt.*` (ADR-0146).
+fn sync_ptt(station: &mut Station<Box<dyn Ptt>>, daemon: &mut DaemonState) {
+    if !daemon.take_ptt_rebuild() {
+        return;
+    }
+    if station.transmitting() {
+        // try again next pass: do not drop a keyed burst
+        daemon.ptt_rebuild = true;
+        return;
+    }
+    match open_ptt(&daemon.config.ptt) {
+        Ok(ptt) => station.replace_ptt(ptt),
+        Err(error) => {
+            let state = format!("{:?}", station.state());
+            daemon.log.record(
+                Level::Error,
+                "ptt",
+                &format!("cannot open the new keying interface: {error}"),
+                &state,
+            );
+            // leave the old interface; the operator can fix and set again
+        }
+    }
+}
+
 /// What the log says on the way out: a stop, or a stop that asked for a start.
 fn stop_reason(restarting: &std::sync::atomic::AtomicBool) -> &'static str {
     if restarting.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1441,6 +1466,7 @@ fn serve(
         let pass_began = std::time::Instant::now();
         answer_commands(station, control, daemon, stopping, restarting);
         sync_kiss(station, daemon);
+        sync_ptt(station, daemon);
         log_host_notes(station, control, daemon);
         // what the host program attached says about answering calls; one that has gone takes
         // its bandwidth with it (ADR-0026)
@@ -1680,6 +1706,10 @@ fn publish_station(
         if name == "scan" {
             control.publish(&Event::new("scan", station.scan_event()));
         }
+        // a radio lease taken or released (ADR-0146): panels follow without waiting for news
+        if name == "radio" {
+            control.publish(&Event::new("radio", station.radio_hold_status()));
+        }
         // a call or probe to this station in a bandwidth whose calls it does not answer
         // (ADR-0035): the panel puts it where the operator is looking, with the fix
         if name == "mismatch"
@@ -1720,6 +1750,12 @@ fn publish_station(
     // band they come every few seconds, and the program's own log says what it did
     for on in station.take_arrival_news() {
         control.publish(&Event::new("arriving", json!({ "on": on })));
+    }
+    // a control-API radio lease: host PENDING / CANCELPENDING, and a `radio` event for panels
+    // (ADR-0146)
+    for on in station.take_radio_hold_news() {
+        control.publish(&Event::new("radio_hold", json!({ "on": on })));
+        control.publish(&Event::new("radio", station.radio_hold_status()));
     }
     for delivery in station.take_deliveries() {
         // how much, and whether it arrived: never the text itself
@@ -2482,6 +2518,9 @@ fn open_ptt(config: &PttConfig) -> Result<Box<dyn Ptt>, PttError> {
         )),
         PttConfig::Flrig { address } => Box::new(aetherd::ptt::ThreadedPtt::spawn(
             aetherd::ptt::FlrigPtt::new(address, Duration::from_millis(500)),
+        )),
+        PttConfig::FlrigDial { address } => Box::new(aetherd::ptt::ThreadedPtt::spawn(
+            aetherd::ptt::FlrigDialPtt::new(address, Duration::from_millis(500)),
         )),
         PttConfig::Cat {
             port,

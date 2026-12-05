@@ -117,7 +117,16 @@ pub const RULES: &[Rule] = &[
     },
     // ── keying ─────────────────────────────────────────────────────────────────────
     Rule {
-        options: &["none", "serial", "rigctld", "flrig", "cat", "cm108", "host"],
+        options: &[
+            "none",
+            "serial",
+            "rigctld",
+            "flrig",
+            "flrig_dial",
+            "cat",
+            "cm108",
+            "host",
+        ],
         why: "those are the ways this version can key a radio",
         ..rule("ptt.kind")
     },
@@ -538,6 +547,9 @@ fn keying_kinds() -> Vec<PttConfig> {
             address: "127.0.0.1:4532".into(),
         },
         PttConfig::Flrig {
+            address: "127.0.0.1:12345".into(),
+        },
+        PttConfig::FlrigDial {
             address: "127.0.0.1:12345".into(),
         },
         PttConfig::Cat {

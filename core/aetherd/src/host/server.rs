@@ -839,6 +839,9 @@ fn serve_commands(
     // is coming in on. It becomes the call's PENDING if the call is taken; if not, the program
     // hears CANCELPENDING and scans on.
     let mut arrival_pending = false;
+    // A PENDING said for a control-API radio lease (ADR-0146): holds across LISTEN OFF, unlike
+    // arrival_pending. Cleared only on radio.release or the holding connection dropping.
+    let mut lease_pending = false;
 
     // Since when the program, in its own session, has written nothing on the data port and been
     // handed nothing (from the CONNECTED it was told), and when a DISCONNECT of its was last
@@ -987,17 +990,21 @@ fn serve_commands(
                 if was_listening && !host.listening && arrival_pending {
                     arrival_pending = false;
                     if pending_connected.is_none() && connected_to.is_none() {
-                        if trace {
-                            eprintln!(
-                                "host (CANCELPENDING: LISTEN OFF crossed the PENDING of a frame \
-                                 still arriving)"
-                            );
+                        // a radio lease's PENDING stays (ADR-0146): LISTEN OFF must not restart
+                        // linbpq's scan while RadioPost still holds the dial
+                        if !lease_pending {
+                            if trace {
+                                eprintln!(
+                                    "host (CANCELPENDING: LISTEN OFF crossed the PENDING of a \
+                                     frame still arriving)"
+                                );
+                            }
+                            if !say(&mut writer, &Notification::CancelPending.line()) {
+                                return;
+                            }
+                            pending_said = false;
+                            pending_at = None;
                         }
-                        if !say(&mut writer, &Notification::CancelPending.line()) {
-                            return;
-                        }
-                        pending_said = false;
-                        pending_at = None;
                     }
                 }
                 let own = connected_to.is_some() || calling;
@@ -1262,7 +1269,7 @@ fn serve_commands(
                     if !on && arrival_pending {
                         arrival_pending = false;
                         if pending_connected.is_none() {
-                            if connected_to.is_none() && !calling {
+                            if connected_to.is_none() && !calling && !lease_pending {
                                 if trace {
                                     eprintln!("host (CANCELPENDING: no call came of the frame)");
                                 }
@@ -1270,8 +1277,44 @@ fn serve_commands(
                                     return;
                                 }
                             }
-                            pending_said = false;
-                            pending_at = None;
+                            if !lease_pending {
+                                pending_said = false;
+                                pending_at = None;
+                            }
+                        }
+                    }
+                }
+                // A control-API radio lease: PENDING while held, CANCELPENDING on release
+                // (ADR-0146). LISTEN OFF does not clear it — see above. No need for the
+                // program to be listening: linbpq parks its scan on PENDING mid-LISTEN-OFF too.
+                "radio_hold" => {
+                    let on = event.data["on"].as_bool().unwrap_or(false);
+                    let quiet = connected_to.is_none() && !calling && pending_connected.is_none();
+                    if on && quiet && !lease_pending {
+                        if trace {
+                            eprintln!("host (PENDING: a control client holds the radio)");
+                        }
+                        if !say(&mut writer, &Notification::Pending.line()) {
+                            return;
+                        }
+                        lease_pending = true;
+                        // so a frame arriving under the lease does not say PENDING again
+                        pending_said = true;
+                        pending_at = Some(Instant::now());
+                    }
+                    if !on && lease_pending {
+                        lease_pending = false;
+                        if quiet {
+                            if trace {
+                                eprintln!("host (CANCELPENDING: the radio lease ended)");
+                            }
+                            if !say(&mut writer, &Notification::CancelPending.line()) {
+                                return;
+                            }
+                            if !arrival_pending {
+                                pending_said = false;
+                                pending_at = None;
+                            }
                         }
                     }
                 }
@@ -2568,6 +2611,52 @@ mod tests {
         modem.publish("arriving", json!({"on": false}));
         client.send("VERSION");
         assert!(pending_or_version(&mut client).starts_with("VERSION"));
+        drop(server);
+    }
+
+    #[test]
+    fn a_radio_lease_says_pending_and_cancelpending_even_across_listen_off() {
+        // ADR-0146: RadioPost's radio.hold parks linbpq's scan with PENDING; LISTEN OFF must
+        // not restart the scan; release says CANCELPENDING.
+        let (modem, server) = Modem::start(|_, _| json!({}));
+        let mut client = Client::connect(&server);
+        client.send("MYCALL W4ODA");
+        assert_eq!(client.expect(|l| l == "OK"), "OK");
+        client.send("LISTEN OFF");
+        assert_eq!(client.expect(|l| l == "OK"), "OK");
+        modem.publish("radio_hold", json!({"on": true}));
+        assert_eq!(pending_or_version(&mut client), "PENDING");
+        // mid-scan LISTEN toggle must not cancel the lease
+        client.send("LISTEN ON");
+        assert_eq!(client.expect(|l| l == "OK"), "OK");
+        client.send("LISTEN OFF");
+        assert_eq!(client.expect(|l| l == "OK"), "OK");
+        client.send("VERSION");
+        assert!(pending_or_version(&mut client).starts_with("VERSION"));
+        modem.publish("radio_hold", json!({"on": false}));
+        assert_eq!(pending_or_version(&mut client), "CANCELPENDING");
+        drop(server);
+    }
+
+    #[test]
+    fn a_radio_lease_keeps_pending_when_an_arriving_frame_comes_to_nothing() {
+        // ADR-0146: CANCELPENDING for a false arrival must not clear a lease that still holds
+        let (modem, server) = Modem::start(|_, _| json!({}));
+        let mut client = Client::connect(&server);
+        client.send("MYCALL W4ODA");
+        assert_eq!(client.expect(|l| l == "OK"), "OK");
+        scan_like_trimode(&mut client, Duration::from_secs(1));
+        modem.publish("radio_hold", json!({"on": true}));
+        assert_eq!(pending_or_version(&mut client), "PENDING");
+        modem.publish("arriving", json!({"on": true}));
+        modem.publish("arriving", json!({"on": false}));
+        client.send("VERSION");
+        assert!(
+            pending_or_version(&mut client).starts_with("VERSION"),
+            "no CANCELPENDING while the lease holds"
+        );
+        modem.publish("radio_hold", json!({"on": false}));
+        assert_eq!(pending_or_version(&mut client), "CANCELPENDING");
         drop(server);
     }
 

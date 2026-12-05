@@ -268,6 +268,7 @@ pub(crate) fn commit<P: Ptt>(
         }
     }
     station.apply_live(&applied.config);
+    daemon.note_ptt_rebuild(&applied.changed);
     daemon.config = applied.config.clone();
     daemon
         .profiles

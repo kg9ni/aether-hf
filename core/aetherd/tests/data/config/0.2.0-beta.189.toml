@@ -1,0 +1,23 @@
+# As beta.189 wrote a station: schema 17, the last before flrig_dial (ADR-0146).
+schema_version = 17
+callsign = "KG9NI"
+
+[operator]
+grid = "EN61"
+
+[ptt]
+kind = "flrig"
+address = "127.0.0.1:12345"
+
+[radio]
+bandwidth = 2300
+max_mode = 19
+
+[host]
+scans = true
+
+[regulatory]
+profile = "us-fcc-part97"
+control = "local"
+license_class = "extra"
+sideband = "usb"

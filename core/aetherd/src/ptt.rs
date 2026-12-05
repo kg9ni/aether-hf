@@ -1755,6 +1755,79 @@ impl Ptt for FlrigPtt {
     }
 }
 
+/// `FLRig` for the dial only: VOX keys from audio (ADR-0146).
+///
+/// Same XML-RPC dial and meter path as [`FlrigPtt`], but `key` / `unkey` are no-ops so Aether
+/// never calls `rig.set_ptt` against linbpq's `PTT FLRIG`.
+#[derive(Debug)]
+pub struct FlrigDialPtt {
+    inner: FlrigPtt,
+}
+
+impl FlrigDialPtt {
+    /// Point at a running `FLRig`'s XML-RPC server.
+    #[must_use]
+    pub fn new(address: &str, timeout: std::time::Duration) -> Self {
+        Self {
+            inner: FlrigPtt::new(address, timeout),
+        }
+    }
+}
+
+impl Ptt for FlrigDialPtt {
+    fn key(&mut self) -> Result<(), PttError> {
+        Ok(())
+    }
+
+    fn unkey(&mut self) -> Result<(), PttError> {
+        Ok(())
+    }
+
+    fn describe(&self) -> String {
+        format!("FLRig dial at {} (VOX keys)", self.inner.address)
+    }
+
+    fn frequency_hz(&mut self) -> Option<u64> {
+        self.inner.frequency_hz()
+    }
+
+    fn can_tune(&self) -> bool {
+        true
+    }
+
+    fn set_frequency_hz(&mut self, hz: u64) -> Result<(), PttError> {
+        self.inner.set_frequency_hz(hz)
+    }
+
+    fn s_meter(&mut self) -> Option<SMeter> {
+        self.inner.s_meter()
+    }
+
+    fn reads_meter(&self) -> bool {
+        true
+    }
+
+    fn radio_transmitting(&mut self) -> Option<bool> {
+        self.inner.radio_transmitting()
+    }
+
+    fn reads_transmit(&self) -> bool {
+        true
+    }
+
+    fn rig_mode(&mut self) -> Option<RigMode> {
+        self.inner.rig_mode()
+    }
+
+    fn reads_mode(&self) -> bool {
+        true
+    }
+
+    fn set_rig_mode(&mut self, want: ModeWant) -> Result<RigMode, PttError> {
+        self.inner.set_rig_mode(want)
+    }
+}
+
 /// What a watchdog poll found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WatchdogState {

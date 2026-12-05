@@ -794,6 +794,7 @@ const SCHEMA_HISTORY: &[(&str, u32)] = &[
     ("0.2.0-beta.161", 15),
     ("0.2.0-beta.180", 16),
     ("0.2.0-beta.189", 17),
+    ("0.2.0-beta.190", 18),
 ];
 
 /// The settings schema a version reads, if it is one this build knows of.
