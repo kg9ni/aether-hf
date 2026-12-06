@@ -903,6 +903,14 @@ impl<P: Ptt> Station<P> {
         }
         self.connect_keeping(remote, Some(&call), keep_bandwidth, call_s, tries)?;
         self.claims.owner = Some(claim.connection);
+        // Gateway / control outbound beside scanning linbpq: park host PENDING for the call
+        // (radio.hold alone is refused once Connecting).
+        if claim.connection.kind == ConnectionKind::Control {
+            let _ = self.radio_hold_for_session(
+                claim.connection,
+                Some("control-API outbound".into()),
+            );
+        }
         Ok(())
     }
 
@@ -929,6 +937,14 @@ impl<P: Ptt> Station<P> {
         if called {
             let call = self.engine.my_call.clone();
             self.claims.owner = self.claims.holder(&call).map(|claim| claim.connection);
+            // Gateway inbound (e.g. KG9NI-2): park linbpq for the session. Explicit radio.hold
+            // is refused once Connecting/Connected — too late for always-on Listening.
+            if let Some(owner) = self.claims.owner.filter(|o| o.kind == ConnectionKind::Control) {
+                let _ = self.radio_hold_for_session(
+                    owner,
+                    Some("inbound for claimed callsign".into()),
+                );
+            }
         }
     }
 

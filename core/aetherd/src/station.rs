@@ -4577,6 +4577,9 @@ impl<P: Ptt> Station<P> {
     /// A session ended, however it ended: its identifier falls due, it joins the history,
     /// what it did not deliver is said to be undelivered, and its coders go.
     fn session_ended(&mut self, detail: &str) {
+        // Control-API auto session lease (Gateway): release host PENDING so linbpq can scan
+        // again. Idle Listening must not keep the dial parked.
+        self.radio_release_auto_session();
         // A session that came up is identified at its end by the engine, the last thing each
         // station sends for it (ADR-0075) — except one the same station ended by calling again
         // (ADR-0056), which goes on in the session its call opens. A call that went nowhere is

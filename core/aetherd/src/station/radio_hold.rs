@@ -19,6 +19,9 @@ struct Lease {
     app: String,
     reason: Option<String>,
     since_ms: u64,
+    /// Taken automatically for a control-API session (Gateway inbound/outbound).
+    /// Cleared when that session ends so Idle Listening does not keep the dial parked.
+    auto_session: bool,
 }
 
 /// Lease state and the host PENDING news the run loop publishes.
@@ -147,6 +150,7 @@ impl<P: Ptt> Station<P> {
             app: app.clone(),
             reason: reason.clone(),
             since_ms,
+            auto_session: false,
         });
         self.radio_hold.news.push(true);
         let why = reason
@@ -155,6 +159,81 @@ impl<P: Ptt> Station<P> {
             .unwrap_or_default();
         self.note("radio", &format!("held by {app}{why}"));
         Ok(self.radio_hold_status())
+    }
+
+    /// Park linbpq for a **control-API** call/session (KG9NI Gateway always-on).
+    ///
+    /// Unlike [`Self::radio_hold`], this may run once the engine is already Connecting or
+    /// Connected when `owner` is that session's owner — Aether otherwise refuses `radio.hold`
+    /// after Connecting, which is too late for inbound Gateway sessions beside a scanning host.
+    ///
+    /// Idle Listening with a claim and **no** call must not call this (no hold).
+    pub(super) fn radio_hold_for_session(
+        &mut self,
+        owner: ConnectionId,
+        reason: Option<String>,
+    ) -> Result<Value, HoldRefusal> {
+        if owner.kind != ConnectionKind::Control {
+            return Err(HoldRefusal::Busy(
+                "session lease is only for a control-API program".into(),
+            ));
+        }
+        match self.state() {
+            State::Idle => {}
+            State::Connecting | State::Connected => {
+                if self.owner() != Some(owner) {
+                    return Err(HoldRefusal::Busy(
+                        "a call or session owned by someone else is under way".into(),
+                    ));
+                }
+            }
+            State::Disconnecting => {
+                return Err(HoldRefusal::Busy("a session is ending".into()));
+            }
+        }
+        if let Some(why) = crate::bpq_share::foreign_hf_busy() {
+            return Err(HoldRefusal::Busy(why));
+        }
+        if let Some(lease) = &self.radio_hold.lease {
+            if lease.owner == owner {
+                let mut next = lease.clone();
+                next.reason = reason;
+                next.auto_session = true;
+                self.radio_hold.lease = Some(next);
+                return Ok(self.radio_hold_status());
+            }
+            return Err(HoldRefusal::HeldBy(lease.app.clone()));
+        }
+        let app = self
+            .program_name(owner)
+            .unwrap_or_else(|| "a program".to_owned());
+        let since_ms = unix_ms();
+        self.radio_hold.lease = Some(Lease {
+            owner,
+            app: app.clone(),
+            reason: reason.clone(),
+            since_ms,
+            auto_session: true,
+        });
+        self.radio_hold.news.push(true);
+        let why = reason
+            .as_deref()
+            .map(|r| format!(" ({r})"))
+            .unwrap_or_default();
+        self.note("radio", &format!("held by {app} for its session{why}"));
+        Ok(self.radio_hold_status())
+    }
+
+    /// End an auto session lease when the call/session returns to Idle.
+    pub(super) fn radio_release_auto_session(&mut self) {
+        let Some(lease) = &self.radio_hold.lease else {
+            return;
+        };
+        if !lease.auto_session {
+            return;
+        }
+        let owner = lease.owner;
+        let _ = self.radio_release(owner);
     }
 
     /// Clear a lease this connection holds. Returns whether one was cleared.
@@ -268,5 +347,18 @@ mod tests {
         station.radio_hold_connection_closed(owner);
         assert!(!station.radio_held());
         assert_eq!(station.take_radio_hold_news(), [false]);
+    }
+
+    #[test]
+    fn a_session_lease_releases_without_clearing_a_manual_hold() {
+        let mut station = station();
+        let owner = control(9);
+        station
+            .radio_hold(owner, Some("manual".into()))
+            .expect("manual");
+        let _ = station.take_radio_hold_news();
+        station.radio_release_auto_session();
+        assert!(station.radio_held(), "manual hold must stay");
+        assert!(station.take_radio_hold_news().is_empty());
     }
 }
