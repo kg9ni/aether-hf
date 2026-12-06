@@ -13243,11 +13243,27 @@ mod tests {
         air.run(90.0, |a, b| a.connected() && b.connected());
         assert_eq!(air.b.owner(), Some(gateway));
         assert_eq!(air.b.callsign_in_use(), "KK4XYZ-10");
+        // KG9NI Gateway always-on: inbound for a control claim parks the host with a session lease
+        assert!(
+            air.b.radio_held(),
+            "inbound for a control claim should hold the radio lease (host PENDING)"
+        );
+        assert!(
+            air.b
+                .take_radio_hold_news()
+                .into_iter()
+                .any(|on| on),
+            "host should hear PENDING news for the inbound Gateway session"
+        );
         air.a.abort();
         air.b.abort();
         air.run(60.0, |a, b| {
             a.state() == State::Idle && b.state() == State::Idle
         });
+        assert!(
+            !air.b.radio_held(),
+            "session end should release the auto session lease"
+        );
         // the station's own beacon goes as its own callsign, not the session's — once both
         // closing identifiers are over, so the other station is listening
         air.run(30.0, |_, _| false);
