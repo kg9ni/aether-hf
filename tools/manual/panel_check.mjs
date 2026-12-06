@@ -459,6 +459,25 @@ const CHECKS = [
     })()`,
   },
   {
+    // KK4ODA-1, 2026-12-06: rigctld closed at 05:30 and the scan ended for the night (§19)
+    scene: "scan waiting for the radio",
+    define: {timeline: "idle", scan: true,
+             scanSilent: "keying: cannot reach rigctld at 127.0.0.1:4532 (connection refused)"},
+    what: "a scan whose radio answers nothing: the row says so in amber, with the cause and the way back in its tooltip",
+    page: `(() => {
+      const out = [], $ = (id) => document.getElementById(id);
+      if ($("scan-row").hidden) out.push("the scan row is hidden");
+      const held = $("scan-held");
+      if (held.textContent !== "radio not answering") out.push("the scan row reads '" + held.textContent + "'");
+      if (held.dataset.state !== "warn") out.push("the scan row's word is not amber");
+      if (getComputedStyle(held).color === getComputedStyle($("scan-at")).color)
+        out.push("the scan row's word has the readout's colour");
+      if (!held.title.includes("cannot reach rigctld") || !held.title.includes("goes on by itself"))
+        out.push("its tooltip reads '" + held.title + "'");
+      return out;
+    })()`,
+  },
+  {
     scene: "radio stuck in transmit",
     define: {timeline: "idle", radioStuck: "the radio still says it is transmitting after 3 releases (RX;): the release goes again every 2 s until it receives. RF in the CAT cable, a PTT line or VOX can hold a radio in transmit"},
     what: "a radio still transmitting after its release: said first in the fault banner, with no ×",

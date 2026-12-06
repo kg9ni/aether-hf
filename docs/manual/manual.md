@@ -5,9 +5,9 @@
 | | |
 |---|---|
 | **Status** | Current |
-| **Version** | 1.44.0 |
-| **Updated** | 2026-12-05 |
-| **Describes** | Aether HF 0.2.0-beta.192 |
+| **Version** | 1.45.0 |
+| **Updated** | 2026-12-06 |
+| **Describes** | Aether HF 0.2.0-beta.193 |
 | **Licence** | CC BY 4.0 |
 
 This manual shows you how to set up Aether, make contacts with it, and use it with Winlink
@@ -769,7 +769,11 @@ The Session tab is where you operate ([Figure 6](#6-the-window-at-a-glance)). It
   kept it there. Answering stays on all the while. With CAT, rigctld or FLRig keying, the scan
   does not move the radio while the radio says it is transmitting for another program, such as
   Mercury or Data2G keyed through the same rigctld on a RadioPost gateway, nor for 10 s after,
-  and the radio does not go back to its first dial then either. **Stop** ends the scan and leaves the radio where it
+  and the radio does not go back to its first dial then either. A dial the radio refuses, or does
+  not go to three times in a row, is left out, and with fewer than two dials left the scan ends.
+  When the radio answers nothing at all, as when rigctld or FLRig has closed or the radio is off,
+  the scan keeps all its dials and waits: the row says **radio not answering** in amber, and the
+  scan goes on by itself as soon as the radio answers again. **Stop** ends the scan and leaves the radio where it
   is; so does turning the radio's knob, or tuning from anywhere else. The program is told, and
   does not start the scan again by itself. The dial list is held while a scan runs.
 
@@ -2051,3 +2055,4 @@ in `CONTRIBUTING.md` and `docs/MAINTAINING.md`.
 | 1.42.0 | 2026-12-05 | The **Radio moved** banner ([Banners](#banners)): with CAT, rigctld or FLRig keying, a dial that changes during a call, a probe or a session is said once, in the log and across every tab, with where it went. KG9NI's linbpq moved the radio to three other channels during a call, and the call's tries went out there with no word of it (2026-12-05). |
 | 1.43.0 | 2026-12-05 | [Step 4](#step-4-modem-settings): the identifier of a call or probe that led to no session goes on the dial the call or probe went on, Aether tuning the radio back there and returning it after; the banner names the dial when the radio is elsewhere. Three of KG9NI's seven such identifiers went out on another band (2026-12-05). |
 | 1.44.0 | 2026-12-05 | [RadioPost](#23-radiopost): RadioPost on another computer of the station's network, with `[control] bind` and a `token` in `station.toml` and the same token in RadioPost's **Token** box (RadioPost 0.1.0-beta.51); Aether's own window from there through SSH. [Troubleshooting](#28-troubleshooting): what RadioPost says when the token is missing or wrong, and when it cannot reach Aether. |
+| 1.45.0 | 2026-12-06 | [Radio dial](#radio-dial): a scan whose radio answers nothing at all, as when rigctld has closed, keeps its dials and waits, its row saying **radio not answering**, and goes on by itself when the radio answers again; it had dropped its dials one by one and ended (ADR-0129 §19). |

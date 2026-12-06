@@ -3301,6 +3301,14 @@ scan, while ADR-0141's reading says the radio transmits for another program, nor
 `KEYED_ELSEWHERE_HOLD_S` (10 s) after (`keyed_elsewhere_at`, a key more than `OWN_RELEASE_S` after
 the station's own release); `scan.stop {"stay": true}` ends the owner's scan with the radio left
 where it is (the gateway's stop when another modem's call is arriving).
+**§19 (2026-12-06, KK4ODA-1's scan ended at 05:30 for the night: rigctld stopped answering, and
+§13's three misses dropped 7.101 then 3.590 MHz):** the station keeps when the radio last answered
+anything (`RadioReads::answered_at`: a move, a refusal, or a background question with a value);
+two moves in a row unanswered with nothing answered between them are the radio answering nothing,
+not a dial: every dial's count goes back to 0, the scan keeps its dials, asks for no move (one
+would hold the run loop up to `TUNE_BOUND`), says it once, and goes on at the first answer
+(`radio_back`, `end_silence`); no visit line for the wait; `status.scan.radio_silent_since_ms`,
+`held` *the radio answers nothing (…)*, the panel's *radio not answering* in amber.
 
 **VarAC's beacons work through Aether (2026-11-17; the organisers of VarAC Wednesday asked).**
 No change to Aether. VarAC 15.0.18's *Send beacons* is `CQFRAME <call>-9 500` on the command

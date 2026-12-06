@@ -39,7 +39,13 @@
 //!    [`UNANSWERED_TO_DROP`] moves in a row; below two dials the scan ends. A move it did not
 //!    answer for says nothing of the dial (§13): the receiver starts again as after a move, the
 //!    scan listens a dwell where the radio is, the next reading of the dial says where that is,
-//!    and then it asks for the dial again.
+//!    and then it asks for the dial again. **A radio that answers nothing at all is not a dial
+//!    it will not take** (§19): two moves in a row unanswered, with no answer to anything
+//!    between them, are the radio's control gone (rigctld closed, the radio off, its port
+//!    unplugged). The scan keeps every dial and waits where it is, asking nothing more itself,
+//!    and goes on once the radio answers one of the questions the station asks it in the
+//!    background. KK4ODA-1's scan ended at 05:30 on 2026-12-06 that way, for the rest of the
+//!    night.
 //! 9. **The operator wins**: another tune, or the knob, ends the scan, and its owner is told.
 //! 10. **A scan belongs to its connection**: when the connection closes, the scan ends and the
 //!     radio goes to the home dial once nothing holds it where it is.
@@ -125,6 +131,14 @@ pub const STAY_SAID_S: f64 = 1.0;
 /// How many of the things that held a dial a stay's line names, and how many of the receiver's
 /// readings of the frames it did not decode.
 const STAY_NAMES: usize = 4;
+/// The radio answering nothing, as a scan found it (rule 8, §19): when the first of the two
+/// moves that found it was asked, on the station's clock, and what the keying said of the last.
+#[derive(Debug, Clone)]
+struct Silence {
+    since: f64,
+    why: String,
+}
+
 /// How far a dial read back may differ from the dial asked for before it is taken for the knob:
 /// a radio that rounds its dial to its tuning step.
 pub(super) const KNOB_TOLERANCE_HZ: u64 = 50;
@@ -283,6 +297,10 @@ pub(super) struct Scan {
     /// The dial the last move asked for, by its place in `dials`, when the radio did not answer
     /// it: the radio may be there rather than on `dials[at]` until a reading says (§13).
     or_at: Option<usize>,
+    /// When the last move the radio did not answer was asked; none since a move it answered.
+    last_miss_at: Option<f64>,
+    /// The radio answers nothing: the scan waits for it, its dials kept (§19).
+    silence: Option<Silence>,
     /// What has kept the radio on this visit's dial, for the line the log gets when it leaves
     /// (rule 13).
     stay: Stay,
@@ -548,6 +566,8 @@ impl<P: Ptt> Station<P> {
             dropped: Vec::new(),
             unanswered: vec![0; dials.len()],
             or_at: None,
+            last_miss_at: None,
+            silence: None,
             stay: Stay::starting(now + if on.is_some() { dwell_s } else { 0.0 }),
             since_ms: super::beacons::unix_ms(),
         });
@@ -612,7 +632,12 @@ impl<P: Ptt> Station<P> {
             "dwell_jitter_s": DWELL_JITTER_S,
             "linger_s": round3(scan.linger_s),
             "scan_s": scan.must_last_s,
-            "held": self.scan_held(now),
+            "held": scan
+                .silence
+                .as_ref()
+                .map(|silence| format!("the radio answers nothing ({})", silence.why))
+                .or_else(|| self.scan_held(now)),
+            "radio_silent_since_ms": scan.silence.as_ref().map(|silence| at_ms(silence.since)),
             "lingering_until_ms": scan.linger_until.filter(|&t| t > now).map(at_ms),
             "hops": scan.hops,
             "dropped": scan.dropped.iter().map(|(hz, why)| json!({ "hz": hz, "why": why }))
@@ -759,6 +784,7 @@ impl<P: Ptt> Station<P> {
         }
         self.restart_after_move(now);
         self.follow_unanswered();
+        self.radio_back(now);
         if self.knob_turned(now) {
             self.end_scan_staying(ScanEnd::Knob);
             return;
@@ -788,6 +814,12 @@ impl<P: Ptt> Station<P> {
             scan.linger_until = Some(now + scan.linger_s);
             scan.guessed_from = None;
             scan.leave_at = scan.leave_at.max(now);
+            return;
+        }
+        // the radio answers nothing: a move asked of it would hold the run loop up to the
+        // keying thread's bound and say nothing new; the background questions go on, and the
+        // first answered ends the wait (§19)
+        if scan.silence.is_some() {
             return;
         }
         if !scan.placed {
@@ -907,7 +939,8 @@ impl<P: Ptt> Station<P> {
             return;
         };
         let stay = std::mem::replace(&mut scan.stay, Stay::starting(f64::INFINITY));
-        if !scan.placed {
+        // a visit the radio's silence kept is the silence's, said when it began and ended
+        if !scan.placed || scan.silence.is_some() {
             return;
         }
         let Some(&dial) = scan.dials.get(scan.at) else {
@@ -945,6 +978,8 @@ impl<P: Ptt> Station<P> {
             self.move_failed(index, dial, &error, now);
             return;
         }
+        self.radio_answered(now);
+        self.end_silence(now);
         let deaf = move_deaf_s();
         // the receiver keeps nothing heard on the dial the radio has left: a call whose end it
         // was still settling would be answered on this one
@@ -958,6 +993,7 @@ impl<P: Ptt> Station<P> {
         scan.at = index;
         scan.placed = true;
         scan.or_at = None;
+        scan.last_miss_at = None;
         if let Some(misses) = scan.unanswered.get_mut(index) {
             *misses = 0;
         }
@@ -973,28 +1009,113 @@ impl<P: Ptt> Station<P> {
         self.record_event("hop", &format!("dial {dial} deaf {deaf:.3}"));
     }
 
-    /// A move to the scan's dial `index` failed (rule 8, §13). A refusal drops the dial at once;
-    /// no answer keeps it, until the radio has left [`UNANSWERED_TO_DROP`] moves to it in a row
-    /// unanswered.
+    /// A move to the scan's dial `index` failed (rule 8, §13, §19). A refusal drops the dial at
+    /// once; no answer keeps it, until the radio has left [`UNANSWERED_TO_DROP`] moves to it in a
+    /// row unanswered while answering something else. A second move in a row unanswered with no
+    /// answer to anything between them is the radio answering nothing: the scan keeps its dials
+    /// and waits.
     fn move_failed(&mut self, index: usize, dial: u64, error: &PttError, now: f64) {
+        if let PttError::Refused(_) = error {
+            // a refusal is the radio, or the program in front of it, answering
+            self.radio_answered(now);
+            self.end_silence(now);
+            self.drop_dial(index, dial, None, error);
+            return;
+        }
+        let answered_at = self.radio_reads.answered_at;
         let Some(scan) = self.scanner.scan.as_mut() else {
             return;
         };
-        let misses = match error {
-            PttError::Refused(_) => None,
-            PttError::Backend(_) | PttError::WatchdogTripped => {
-                scan.unanswered.get_mut(index).map(|misses| {
-                    *misses += 1;
-                    *misses
-                })
-            }
-        };
+        let last_miss = scan.last_miss_at.replace(now);
+        let silent = last_miss.is_some_and(|missed| answered_at.is_none_or(|at| at <= missed));
+        if silent {
+            // what was missed while nothing answered says nothing of any dial
+            scan.unanswered.iter_mut().for_each(|misses| *misses = 0);
+            let began = scan.silence.is_none();
+            scan.silence = Some(Silence {
+                since: scan
+                    .silence
+                    .as_ref()
+                    .map_or_else(|| last_miss.unwrap_or(now), |silence| silence.since),
+                why: error.to_string(),
+            });
+            let said = began.then(|| {
+                let at = if scan.placed {
+                    scan.dials
+                        .get(scan.at)
+                        .map_or_else(String::new, |&d| format!(" on {}", mhz(d)))
+                } else {
+                    String::new()
+                };
+                format!(
+                    "the radio answers nothing, neither the scan's moves nor the station's \
+                     questions ({error}): the scan keeps its {} dials and waits{at}, and goes on \
+                     when the radio answers again",
+                    scan.dials.len()
+                )
+            });
+            self.move_unanswered(index, dial, said, now);
+            return;
+        }
+        let misses = scan.unanswered.get_mut(index).map(|misses| {
+            *misses += 1;
+            *misses
+        });
         match misses {
             Some(misses) if misses < UNANSWERED_TO_DROP => {
-                self.move_unanswered(index, dial, misses, error, now);
+                let said = format!(
+                    "the radio did not answer at {}; the scan tries it again after a dwell (miss \
+                     {misses} of {UNANSWERED_TO_DROP}: {error})",
+                    mhz(dial)
+                );
+                self.move_unanswered(index, dial, Some(said), now);
             }
             _ => self.drop_dial(index, dial, misses, error),
         }
+    }
+
+    /// The radio answered something at `at`: a move, a refusal, or a question asked in the
+    /// background (§19).
+    pub(super) fn radio_answered(&mut self, at: f64) {
+        let answered = &mut self.radio_reads.answered_at;
+        *answered = Some(answered.map_or(at, |before| before.max(at)));
+    }
+
+    /// The radio has answered something since the last move it missed: a silence is over, and
+    /// the scan asks for its dial again at once (§19).
+    fn radio_back(&mut self, now: f64) {
+        let answered_at = self.radio_reads.answered_at;
+        let Some(scan) = self.scanner.scan.as_mut() else {
+            return;
+        };
+        let back = scan.silence.is_some()
+            && scan
+                .last_miss_at
+                .is_some_and(|missed| answered_at.is_some_and(|at| at > missed));
+        if back {
+            scan.leave_at = scan.leave_at.min(now);
+            self.end_silence(now);
+        }
+    }
+
+    /// The radio answers again after a silence: said once, and nothing said of the visit the
+    /// silence kept (§19).
+    fn end_silence(&mut self, now: f64) {
+        let Some(scan) = self.scanner.scan.as_mut() else {
+            return;
+        };
+        let Some(silence) = scan.silence.take() else {
+            return;
+        };
+        scan.stay = Stay::starting(f64::INFINITY);
+        let dials = scan.dials.len();
+        self.note(
+            "scan",
+            &format!(
+                "the radio answers again after {}: the scan goes on over its {dials} dials",
+                lasted(now - silence.since)
+            ),
+        );
     }
 
     /// Leave the scan's dial `index` out: the radio refused it, or has not answered `misses`
@@ -1036,24 +1157,12 @@ impl<P: Ptt> Station<P> {
     /// or not: the receiver starts again as after a move (rule 2), the scan stays where it was a
     /// dwell, and the next reading of the dial says where the radio is
     /// ([`Self::follow_unanswered`]). Then the scan asks for the dial again.
-    fn move_unanswered(
-        &mut self,
-        index: usize,
-        dial: u64,
-        misses: u32,
-        error: &PttError,
-        now: f64,
-    ) {
+    fn move_unanswered(&mut self, index: usize, dial: u64, said: Option<String>, now: f64) {
         let deaf = move_deaf_s();
         self.restart_receiver();
-        self.note(
-            "scan",
-            &format!(
-                "the radio did not answer at {}; the scan tries it again after a dwell (miss \
-                 {misses} of {UNANSWERED_TO_DROP}: {error})",
-                mhz(dial)
-            ),
-        );
+        if let Some(said) = said {
+            self.note("scan", &said);
+        }
         let Some(scan) = self.scanner.scan.as_mut() else {
             return;
         };
@@ -1250,6 +1359,15 @@ fn mhz(hz: u64) -> String {
     format!("{:.4} MHz", hz as f64 / 1e6)
 }
 
+/// How long something lasted, as the log says it: seconds under two minutes, then minutes.
+fn lasted(seconds: f64) -> String {
+    if seconds < 120.0 {
+        format!("{seconds:.0} s")
+    } else {
+        format!("{:.0} min", seconds / 60.0)
+    }
+}
+
 fn round3(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
 }
@@ -1282,6 +1400,9 @@ mod tests {
         tries: Vec<u64>,
         /// Whether it says it is transmitting: another program has keyed it (ADR-0129 §18).
         keyed: bool,
+        /// Whether nothing reaches it: rigctld closed, the radio off (§19). Every move and every
+        /// question goes unanswered.
+        dead: bool,
     }
 
     #[derive(Debug, Clone, Default)]
@@ -1316,6 +1437,11 @@ mod tests {
         fn set_frequency_hz(&mut self, hz: u64) -> Result<(), PttError> {
             let mut rig = self.rig.lock().expect("rig");
             rig.tries.push(hz);
+            if rig.dead {
+                return Err(PttError::Backend(
+                    "cannot reach rigctld at 127.0.0.1:4532 (connection refused)".into(),
+                ));
+            }
             if rig.refuses.contains(&hz) {
                 return Err(PttError::Refused(format!(
                     "the radio reads {} Hz after being asked for {hz}",
@@ -1348,9 +1474,9 @@ mod tests {
         /// once: a test's clock runs ahead of the wall clock, so an answer kept from the
         /// question would carry a dial the scan has since left, stamped as new.
         fn take_readings(&mut self) -> Vec<crate::ptt::Readings> {
-            let (dial, keyed) = {
+            let (dial, keyed, dead) = {
                 let rig = self.rig.lock().expect("rig");
-                (rig.dial, rig.keyed)
+                (rig.dial, rig.keyed, rig.dead)
             };
             let mut out = std::mem::take(&mut *self.late.lock().expect("rig"));
             out.extend(
@@ -1360,9 +1486,9 @@ mod tests {
                         at: std::time::Instant::now(),
                         asked,
                         meter: None,
-                        dial_hz: asked.dial.then_some(dial),
+                        dial_hz: asked.dial.then_some(dial).filter(|_| !dead),
                         settings: Vec::new(),
-                        transmitting: asked.transmit.then_some(keyed),
+                        transmitting: asked.transmit.then_some(keyed).filter(|_| !dead),
                         power_w: None,
                         mode: None,
                         mode_set: None,
@@ -1922,6 +2048,68 @@ mod tests {
         assert!(station.scanning());
         listen(&mut station, 0.3);
         assert_eq!(rig.lock().expect("rig").dial, dials[2]);
+    }
+
+    /// KK4ODA-1 on 2026-12-06 (§19): rigctld closed at 05:30, and nothing answered the scan's
+    /// moves or the station's questions. The scan dropped its dials three misses at a time and
+    /// ended for the night. Now two moves in a row unanswered, with nothing answered between
+    /// them, keep every dial; the scan waits without asking the radio more, and goes on as soon
+    /// as the radio answers a question again.
+    #[test]
+    fn a_radio_that_answers_nothing_keeps_every_dial_and_the_scan_goes_on_when_it_answers() {
+        let dials = [GATEWAY[0], GATEWAY[1], 14_107_000];
+        let (mut station, rig) = scanning_from_home(&dials);
+        let dwell = dwell(&station);
+        station.take_events();
+        rig.lock().expect("rig").dead = true;
+        listen(&mut station, 60.0);
+        assert!(station.scanning(), "{}", station.scan_event());
+        let status = station.scan_status();
+        assert_eq!(status["dials"], json!(dials), "{status}");
+        assert_eq!(status["dropped"], json!([]), "{status}");
+        assert!(
+            status["held"]
+                .as_str()
+                .is_some_and(|held| held.starts_with("the radio answers nothing (keying: cannot")),
+            "{status}"
+        );
+        assert!(status["radio_silent_since_ms"].is_u64(), "{status}");
+        assert_eq!(status["at_hz"], dials[0], "where the radio last went");
+        // the first miss, and the second that found nothing answered between: then no more
+        assert_eq!(rig.lock().expect("rig").tries, [dials[1], dials[1]]);
+        let events = station.take_events();
+        let said = |what: &str| events.iter().filter(|e| e.starts_with(what)).count();
+        assert_eq!(
+            said("scan:the radio did not answer at 3.5900 MHz"),
+            1,
+            "{events:?}"
+        );
+        assert_eq!(said("scan:the radio answers nothing"), 1, "{events:?}");
+        assert_eq!(said("scan:stayed"), 0, "{events:?}");
+        // rigctld is back: the next question answered ends the wait, and the scan moves on
+        rig.lock().expect("rig").dead = false;
+        until(&mut station, 2.0, |_| {
+            rig.lock().expect("rig").set.contains(&dials[1])
+        });
+        let events = station.take_events();
+        assert!(
+            events
+                .iter()
+                .any(|e| e.starts_with("scan:the radio answers again after ")
+                    && e.ends_with(" s: the scan goes on over its 3 dials")),
+            "{events:?}"
+        );
+        assert!(
+            !events.iter().any(|e| e.starts_with("scan:stayed")),
+            "the wait is not a visit: {events:?}"
+        );
+        assert!(station.scan_status()["radio_silent_since_ms"].is_null());
+        // and round its dials, misses counted afresh
+        until(&mut station, 2.0 * (dwell + DWELL_JITTER_S) + 1.0, |_| {
+            rig.lock().expect("rig").dial == dials[0]
+        });
+        assert_eq!(rig.lock().expect("rig").set, [dials[1], dials[2], dials[0]]);
+        assert_eq!(station.scan_status()["dials"], json!(dials));
     }
 
     #[test]

@@ -737,3 +737,67 @@ that says it transmits: kept on its dial through three visits, moved 10–20 s a
 and the way home after its program leaves held the same way), and
 `a_scan_ends_with_its_connection_and_the_radio_goes_home`'s new part (the owner's stop with
 `stay` leaves the radio on the dial the scan had reached).
+
+## 19. Amended: a radio that answers nothing keeps the scan's dials (2026-12-06)
+
+**What happened.** KK4ODA-1 scanned 7.101, 3.590 and 14.107 MHz for RadioPost Gateway through the
+night of 2026-12-05, keyed and tuned through rigctld. At about 05:29:55 local time, just after a
+move to 14.107 MHz, nothing more of the radio's answered: rigctld had closed, or the radio stopped
+answering it (the station's log names which; the gateway's log has only the scan's end). §13
+counted each unanswered move against the dial it asked for. The scan asked for 7.101 MHz three
+times, a dwell apart, and dropped it at 05:30:08; it asked for 3.590 MHz three times and dropped
+it at 05:30:23; one dial was left, so the scan ended (`why`: `radio`). RadioPost Gateway does not
+start a scan the modem ended, so it listened on 14.107 MHz only for the rest of the night and
+registered that at its post office. §13's own costs said so: "a radio that answers nothing loses
+each dial after three moves to it". The three misses were for a radio that missed one read-back
+(report 18); they took a radio whose control was gone for three bad dials.
+
+**What changes** (rule 8; `station/scan.rs`, `station/radio_reads.rs`; the author's "yes, build",
+2026-12-06):
+
+* **The station keeps when the radio last answered anything** (`RadioReads::answered_at`,
+  `Station::radio_answered`): a move it took, a refusal, or any of the questions the station asks
+  in the background with a value in its answer (the dial once a second while idle, the transmit
+  state twice a second outside a session, the power, the mode, the S-meter and the settings while
+  recording). Every keying that can scan asks them: CAT, rigctld and FLRig, on the keying thread.
+* **Two moves in a row unanswered, with no answer to anything between them, are the radio
+  answering nothing.** The second does not count against its dial: the counts of every dial go
+  back to 0, the scan keeps its dials, and the log says once `the radio answers nothing, neither
+  the scan's moves nor the station's questions (keying: …): the scan keeps its 3 dials and waits
+  on 14.1070 MHz, and goes on when the radio answers again`. A move that misses while the radio
+  answers other questions counts as §13 has it, and three in a row still drop the dial.
+* **While it answers nothing, the scan asks it for no move.** A move asked of a radio that does
+  not answer holds the run loop up to the keying thread's bound for a tune (2.5 s) and says
+  nothing new. The background questions go on, on the keying thread, so the run loop never waits
+  on them, and the first one answered ends the wait: `the radio answers again after 6 min: the
+  scan goes on over its 3 dials`, and the scan asks for the dial it was asking for at once.
+* **The wait is not a visit**: rule 13's line about a visit kept past its dwell is not written for
+  it.
+* **`status.scan` says so**: `held` reads `the radio answers nothing (keying: …)`, and
+  `radio_silent_since_ms` is when the first of the two moves was asked (null otherwise). The
+  panel's scan row reads *radio not answering* in amber, with the cause and what to check in its
+  tooltip.
+
+**What the scan's owner hears:** nothing new. Its dials and `scan_s` do not change, so no `scan`
+event says anything a program reads (RadioPost's Aether adapter passes on only a change of dials
+or the end). A gateway's published channels stay as they were, and while the radio answers
+nothing the gateway cannot answer on any of them, as it could not before.
+
+**What it costs:** a radio that takes no move to one dial and answers no question either, for
+two moves in a row, is waited for rather than given up on; the scan then stays on the dial the
+radio last took until something answers. A radio stopped for good (rigctld never restarted) keeps
+the scan waiting until its program stops it, where it ended within 15–25 s before; either way
+nothing could be answered. A keying whose background questions are never answered while its
+moves are cannot be told apart from silence; none of Aether's is like that.
+
+**What it removes:** rule 8's reading of a silent radio as dials it will not take. No wire change,
+no configuration key; `status.scan` gains one member.
+
+**How it is tested:** `a_radio_that_answers_nothing_keeps_every_dial_and_the_scan_goes_on_when_it_answers`
+(a radio that answers nothing for a minute: two moves asked and no more, all three dials kept,
+said once, no visit line; then answering again, the scan goes round its three dials), and
+`a_dial_unanswered_three_moves_in_a_row_is_dropped`, which still drops a dial the radio leaves
+unanswered while answering its questions. Each part was taken out in turn and a test failed:
+the silence not found, the way back not taken, the background answers not counted. The panel's
+row is `panel_check.mjs`'s *scan waiting for the radio*. No harness scenario: the channel
+server's radio always answers.

@@ -798,7 +798,12 @@ function world(scene) {
     // a gateway program scanning three dials, the radio on the second (ADR-0129)
     scan: scene.scan
       ? {owner: 5, app: "RadioPost Gateway 0.1.0-beta.24", dials: [3_590_000, DIAL, 10_145_000],
-         at_hz: DIAL, dwell_s: 13.514, linger_s: 34.928, scan_s: 28, held: null,
+         at_hz: DIAL, dwell_s: 13.514, linger_s: 34.928, scan_s: 28,
+         // the radio answering nothing, as when rigctld has closed (ADR-0129 §19)
+         held: scene.scanSilent
+           ? `the radio answers nothing (${scene.scanSilent})`
+           : null,
+         radio_silent_since_ms: scene.scanSilent ? NOW - 400 * MS : null,
          lingering_until_ms: null, hops: 41, dropped: [], since_ms: NOW - 520 * MS}
       : null,
     queued_bytes: kind === "session" ? 54 : 0,

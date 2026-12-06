@@ -931,7 +931,8 @@ h3 {
 }
 
 #probe-result[data-state="warn"],
-#test-result[data-state="warn"] {
+#test-result[data-state="warn"],
+#scan-held[data-state="warn"] {
   color: var(--warn);
 }
 

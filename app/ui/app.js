@@ -1928,7 +1928,14 @@ function applyScan(scan) {
   const at = scan.at_hz ? `${(scan.at_hz / 1e6).toFixed(4)} MHz` : "—";
   $("scan-at").textContent = `${at} · ${index + 1} of ${scan.dials.length} · ${scan.app}`;
   const held = $("scan-held");
-  if (scan.held) {
+  delete held.dataset.state;
+  if (scan.radio_silent_since_ms) {
+    // the radio answers nothing: rigctld closed, the radio off (ADR-0129 §19)
+    const since = new Date(scan.radio_silent_since_ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    held.textContent = "radio not answering";
+    held.dataset.state = "warn";
+    held.title = `Since ${since} ${scan.held}. The scan keeps its dials and goes on by itself when the radio answers again. Check that rigctld or FLRig is running, that the radio is on, and its CAT cable`;
+  } else if (scan.held) {
     held.textContent = "held";
     held.title = `Held on this dial: ${scan.held}`;
   } else if (scan.lingering_until_ms) {

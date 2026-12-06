@@ -104,6 +104,10 @@ pub(super) struct RadioReads {
     /// The power setting and Setup's power the log last spoke of: said again when either
     /// changes while the radio is above Setup's.
     power_said: Option<(f64, Option<f64>)>,
+    /// When the radio last answered anything, on the station's clock: a question asked here, or
+    /// a scan's move. A scan tells the radio answering nothing at all from a dial it will not
+    /// take by it (ADR-0129 §19).
+    pub(super) answered_at: Option<f64>,
 }
 
 impl<P: Ptt> Station<P> {
@@ -266,6 +270,16 @@ impl<P: Ptt> Station<P> {
 
     /// A background reading, taken at `at` on the station's clock.
     fn keep_readings(&mut self, at: f64, readings: &Readings) {
+        let answered = readings.meter.is_some()
+            || readings.dial_hz.is_some()
+            || !readings.settings.is_empty()
+            || readings.transmitting.is_some()
+            || readings.power_w.is_some()
+            || readings.mode.is_some()
+            || matches!(readings.mode_set, Some(Ok(())));
+        if answered {
+            self.radio_answered(at);
+        }
         if let Some(watts) = readings.power_w.filter(|_| readings.asked.power) {
             self.note_power(watts);
         }

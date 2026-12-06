@@ -8,7 +8,7 @@ resolution-markers = [
 
 [[package]]
 name = "aether-model"
-version = "0.2.0-beta.192"
+version = "0.2.0-beta.193"
 source = { editable = "." }
 dependencies = [
     { name = "numpy" },
