@@ -1755,7 +1755,7 @@ impl Ptt for FlrigPtt {
     }
 }
 
-/// `FLRig` for the dial only: VOX keys from audio (ADR-0146).
+/// `FLRig` for the dial only: VOX keys from audio (ADR-0147).
 ///
 /// Same XML-RPC dial and meter path as [`FlrigPtt`], but `key` / `unkey` are no-ops so Aether
 /// never calls `rig.set_ptt` against linbpq's `PTT FLRIG`.

@@ -1,4 +1,4 @@
-//! A control-API radio lease that parks a scanning host (ADR-0146).
+//! A control-API radio lease that parks a scanning host (ADR-0147).
 //!
 //! `radio.hold` on a WebSocket connection owns the lease; the host adapter hears
 //! `PENDING` / `CANCELPENDING` so linbpq (and Trimode) keep the dial still while `RadioPost`
@@ -93,7 +93,7 @@ impl RadioHold {
 }
 
 impl<P: Ptt> Station<P> {
-    /// Take a radio lease for `owner` (ADR-0146).
+    /// Take a radio lease for `owner` (ADR-0147).
     ///
     /// # Errors
     /// [`HoldRefusal`] when the station is busy, transmitting, a host owns the session, or
@@ -197,7 +197,7 @@ impl<P: Ptt> Station<P> {
         self.radio_hold.status()
     }
 
-    /// Host PENDING / CANCELPENDING news for the lease (ADR-0146).
+    /// Host PENDING / CANCELPENDING news for the lease (ADR-0147).
     pub fn take_radio_hold_news(&mut self) -> Vec<bool> {
         self.radio_hold.take_news()
     }

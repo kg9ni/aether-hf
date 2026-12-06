@@ -1,4 +1,4 @@
-# ADR-0146: A control-API radio lease holds a scanning host
+# ADR-0147: A control-API radio lease holds a scanning host
 
 **Status:** accepted on the KG9NI fork `ernie/radio-lease`, 2026-12-05 (field proposal from
 KG9NI's issue; Facundo asked to try linbpq `SCANSTOP` first, then pick the lease up if that

@@ -389,6 +389,13 @@ pub struct GrantConfig {
     pub link_timeout_s: f64,
     /// Silence ends a session after this many exchanges of the size in use.
     pub link_timeout_exchanges: f64,
+    /// Silence ends a called station's session after this many exchanges of the size in use,
+    /// `unheard_caller_s` at least, while it has decoded nothing of its caller but the call since
+    /// its acceptance (ADR-0146): a caller that missed the acceptance calls again within a try's
+    /// period, and one that read it keys at once, its next transmission inside one exchange.
+    pub unheard_caller_s: f64,
+    /// See `unheard_caller_s`.
+    pub unheard_caller_exchanges: f64,
     /// The rung a session's data starts at before anything is measured.
     pub initial_mode: usize,
     /// The fastest rung this station uses.
@@ -508,6 +515,8 @@ impl Default for GrantConfig {
             family_readings: 3,
             link_timeout_s: 45.0,
             link_timeout_exchanges: 4.0,
+            unheard_caller_s: 45.0,
+            unheard_caller_exchanges: 1.0,
             initial_mode: 0,
             max_mode: 19,
             ceiling: None,
@@ -1043,6 +1052,8 @@ pub struct GrantedEngine {
     probe_unsent: bool,
     last_probe: Option<ProbeResult>,
     ended_peer_snr_db: Option<f64>,
+    /// See [`Self::ended_undelivered_bytes`].
+    ended_undelivered: usize,
     /// What the other station reported of each measurement ([`Self::measure`]): the Test's
     /// ladder.
     ladder: Vec<LadderRung>,
@@ -1184,6 +1195,9 @@ pub struct GrantedEngine {
     idle_windows: usize,
     ack_owed: bool,
     heard_at: f64,
+    /// A frame of the session other than a call has been decoded since it came up: until then a
+    /// called station's silence lasts `unheard_caller_s` (ADR-0146).
+    caller_heard: bool,
     /// How far past the slot's slack the slave's answers have been seen to start: added to the
     /// wait for a slot nothing of which decoded, so it only ever delays the master.
     peer_late_s: f64,
@@ -1306,6 +1320,7 @@ impl GrantedEngine {
             probe_unsent: false,
             last_probe: None,
             ended_peer_snr_db: None,
+            ended_undelivered: 0,
             ladder: Vec::new(),
             pinned: None,
             pin_body: None,
@@ -1376,6 +1391,7 @@ impl GrantedEngine {
             idle_windows: 0,
             ack_owed: false,
             heard_at: 0.0,
+            caller_heard: false,
             peer_late_s: 0.0,
             answer: None,
             grant: None,
@@ -1459,6 +1475,7 @@ impl GrantedEngine {
         self.idle_windows = 0;
         self.ack_owed = false;
         self.heard_at = self.now;
+        self.caller_heard = false;
         self.peer_late_s = 0.0;
         self.answer = None;
         self.grant = None;
@@ -1517,6 +1534,16 @@ impl GrantedEngine {
     #[must_use]
     pub const fn ended_peer_snr_db(&self) -> Option<f64> {
         self.ended_peer_snr_db
+    }
+
+    /// How many of this station's bytes the last session ended without the other station
+    /// having them in order, counted before the queue was let go. A slave reads the master's
+    /// DISC, the acknowledgement it carries (ADR-0135) and the end of the session in one frame,
+    /// so what a daemon reports of its program's messages at the end has only this count to go
+    /// by (ADR-0135 §7).
+    #[must_use]
+    pub const fn ended_undelivered_bytes(&self) -> usize {
+        self.ended_undelivered
     }
 
     /// What the other station offered in the handshake, its level bits off.
@@ -2488,7 +2515,7 @@ impl GrantedEngine {
                 // whole exchanges of the size in use now: the answer that last armed the
                 // timer may have moved the link to the floor, whose exchanges are three times
                 // as long
-                let due = self.heard_at + self.link_timeout();
+                let due = self.heard_at + self.silence_limit();
                 if due > self.now {
                     self.deadlines.set(Timer::Link, due);
                 } else {
@@ -2626,6 +2653,22 @@ impl GrantedEngine {
             .max(self.config.link_timeout_exchanges * self.exchange_s())
     }
 
+    /// How long silence keeps the session: the link timeout, or, at a called station that has
+    /// decoded nothing of its caller but the call since its acceptance, at most
+    /// `unheard_caller_s` (ADR-0146). The left session is remembered for the whole link timeout
+    /// all the same, so a caller's header that comes late is answered with a DISC.
+    fn silence_limit(&self) -> f64 {
+        if self.role == Role::Slave && !self.caller_heard {
+            let unheard = self
+                .config
+                .unheard_caller_s
+                .max(self.config.unheard_caller_exchanges * self.exchange_s());
+            unheard.min(self.link_timeout())
+        } else {
+            self.link_timeout()
+        }
+    }
+
     fn disc_patience(&self) -> f64 {
         self.config
             .disc_patience_s
@@ -2633,8 +2676,20 @@ impl GrantedEngine {
     }
 
     /// A decoded frame of the session: the link is alive, and what it read of the path's echo
-    /// goes to the rate controller (ADR-0087) — the call or the acceptance first.
+    /// goes to the rate controller (ADR-0087) — the acceptance first. Any frame but a call says
+    /// the caller read the acceptance (ADR-0146).
     fn heard(&mut self, frame: &Heard) {
+        self.caller_heard = true;
+        self.heard_any(frame);
+    }
+
+    /// A call of the session decoded: heard as [`Self::heard`], saying nothing of whether the
+    /// caller read the acceptance (ADR-0146).
+    fn heard_call(&mut self, frame: &Heard) {
+        self.heard_any(frame);
+    }
+
+    fn heard_any(&mut self, frame: &Heard) {
         self.heard_db = Some(frame.snr_db);
         self.heard_recent.push(frame.snr_db);
         let keep = self.config.family_readings;
@@ -2645,7 +2700,7 @@ impl GrantedEngine {
         self.rate.observe_echo(frame.echo, frame.snr_db);
         self.heard_at = self.now;
         self.deadlines
-            .set(Timer::Link, self.now + self.link_timeout());
+            .set(Timer::Link, self.now + self.silence_limit());
     }
 
     /// The rate controller ranks rungs per second of a whole exchange: what one
@@ -3293,7 +3348,7 @@ impl GrantedEngine {
         }
         if session == self.session {
             if self.m_end.is_none() && self.grant.is_none() {
-                self.heard(frame);
+                self.heard_call(frame);
                 self.schedule_acceptance(session, frame, start, end, floor);
             }
             return false;
@@ -3352,7 +3407,7 @@ impl GrantedEngine {
         self.state = State::Connected;
         self.role = Role::Slave;
         self.up_since = Some(self.now);
-        self.heard(frame);
+        self.heard_call(frame);
         self.measure_lateness(frame);
         self.ans_sticky = floor;
         let remote = self.remote_call.clone();
@@ -5786,6 +5841,7 @@ impl GrantedEngine {
             && !reason.ends_with(" called again");
         let was_master = self.role == Role::Master;
         self.ended_peer_snr_db = self.peer_snr_db;
+        self.ended_undelivered = self.tx_undelivered_bytes();
         let kept = (
             self.peer_turnaround_s,
             self.peer_identifier_s,

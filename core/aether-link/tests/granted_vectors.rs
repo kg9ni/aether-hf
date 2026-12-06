@@ -126,6 +126,8 @@ fn config(doc: &Value) -> GrantConfig {
         family_readings: int(&doc["family_readings"]),
         link_timeout_s: num(&doc["link_timeout_s"]),
         link_timeout_exchanges: num(&doc["link_timeout_exchanges"]),
+        unheard_caller_s: num(&doc["unheard_caller_s"]),
+        unheard_caller_exchanges: num(&doc["unheard_caller_exchanges"]),
         initial_mode: int(&doc["initial_mode"]),
         max_mode: int(&doc["max_mode"]),
         ceiling: opt_int(&doc["ceiling"]),
@@ -430,6 +432,11 @@ fn check_digest(e: &GrantedEngine, want: &Value, at: &str) {
         "tx_undelivered",
         int(&want["tx_undelivered"]) == e.tx_undelivered_bytes(),
         e.tx_undelivered_bytes().to_string(),
+    );
+    check(
+        "ended_undelivered",
+        int(&want["ended_undelivered"]) == e.ended_undelivered_bytes(),
+        e.ended_undelivered_bytes().to_string(),
     );
     check(
         "session_rate",

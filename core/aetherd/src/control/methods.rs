@@ -226,7 +226,7 @@ pub struct DaemonState {
     /// a bench's, never sent to the project — CI and the harness would fill its folder.
     pub simulated: bool,
     /// A live `config.set` (or profile load) changed `ptt.*`: the run loop rebuilds the
-    /// keying backend (ADR-0146).
+    /// keying backend (ADR-0147).
     pub ptt_rebuild: bool,
 }
 
@@ -364,7 +364,7 @@ impl DaemonState {
     }
 
     /// A change list touched `ptt.*`: ask the run loop to rebuild the keying backend
-    /// (ADR-0146).
+    /// (ADR-0147).
     pub fn note_ptt_rebuild(&mut self, changed: &[String]) {
         if changed.iter().any(|key| key.starts_with("ptt.")) {
             self.ptt_rebuild = true;
@@ -2051,7 +2051,7 @@ fn scan_stop<P: Ptt>(station: &mut Station<P>, request: &Request) -> Response {
 }
 
 /// `radio.hold {reason?}`: this connection holds the radio lease so a scanning host hears
-/// `PENDING` (ADR-0146).
+/// `PENDING` (ADR-0147).
 fn radio_hold<P: Ptt>(station: &mut Station<P>, request: &Request) -> Response {
     let id = request.id.clone();
     let Some(owner) = request.connection else {
@@ -2078,7 +2078,7 @@ fn radio_hold<P: Ptt>(station: &mut Station<P>, request: &Request) -> Response {
     }
 }
 
-/// `radio.release`: clear a lease this connection holds (ADR-0146).
+/// `radio.release`: clear a lease this connection holds (ADR-0147).
 fn radio_release<P: Ptt>(station: &mut Station<P>, request: &Request) -> Response {
     let id = request.id.clone();
     let Some(owner) = request.connection else {
@@ -2681,10 +2681,12 @@ fn status_object<P: Ptt>(
     });
     // the radio still transmitting after its release, while it is, and its power setting
     // against Setup's, where the keying can ask (ADR-0143); outside the literal, which is at
-    // json!'s recursion limit — and the control-API radio lease (ADR-0146)
+    // json!'s recursion limit — and the control-API radio lease (ADR-0147)
     status["radio_stuck"] = json!(station.radio_stuck());
     status["power"] = station.power_status();
     status["radio"] = station.radio_hold_status();
+    // the radio moved by another program or the knob during the last contact (report 24 §6)
+    status["dial_moved"] = station.dial_moved_status();
     status
 }
 
@@ -4204,7 +4206,7 @@ mod tests {
 
     #[test]
     fn a_radio_lease_needs_a_connection_and_shows_in_status() {
-        // ADR-0146
+        // ADR-0147
         use crate::control::protocol::{ConnectionId, ConnectionKind};
         let mut station = station();
         let owner = ConnectionId {

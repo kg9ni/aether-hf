@@ -857,6 +857,8 @@ function world(scene) {
     // (ADR-0143): the banners figure shows the power, a check's own scene the rest
     radio_stuck: scene.radioStuck ?? null,
     power: scene.power ?? null,
+    // the radio moved by another program during the last contact (report 24 §6): a check's scene
+    dial_moved: scene.dialMoved ?? null,
     // the radio's mode as CAT reads it: DATA-U on the example FTDX10, unless a scene says
     radio_mode: scene.radioMode !== undefined ? scene.radioMode
       : configured ? {mode: "DATA-U", data: true, carries: true, sideband: "usb", setting: "data",

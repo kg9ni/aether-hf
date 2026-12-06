@@ -1,0 +1,39 @@
+name = "80m-caller-stops-during-acceptance-2300"
+description = """80m at 2300 Hz, weak: the caller stops its call as the called station's
+acceptance goes out, as KG9NI's did at 06:04Z and 16:09Z on 2026-12-05 (report 24 §4). The called
+station waits for a first header that never comes. It must be back to idle within 120 s of air
+(one exchange after the last try it heard, ADR-0146; the link timeout's four had taken 264 s),
+then take the caller's next call and carry a message."""
+tags = ["80m", "robustness"]
+bandwidth = 2300
+seconds = 900
+seed = 61
+
+[stations.a]
+callsign = "KG9NI"
+[stations.b]
+callsign = "KK4ODA-1"
+
+[path]
+profile = "moderate"
+snr_db = -4.0
+cfo_hz = 1.0
+
+[script]
+steps = [
+  "call a KK4ODA-1",
+  "until b connected 120",
+  "abort a",
+  "until b idle 120",
+  "wait 10",
+  "connect",
+  "message 1000",
+  "disconnect",
+]
+
+[expect]
+connected = true
+delivered = true
+clean_end = true
+idle = true
+max_collisions = 2

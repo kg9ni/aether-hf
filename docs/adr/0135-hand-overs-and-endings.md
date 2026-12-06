@@ -192,3 +192,22 @@ lost, air ×0.929 geometric mean, no scenario over ×1.10). **K3 missed:** the r
 mobile's first transmission after the welcome carried the whole reply, where beta.186 sent the
 second piece a transmission later; in two of them a frame of the whole reply was lost to the fade
 and went again. The author kept the rule without more draws (2026-12-02).
+
+## 7. The DISC's acknowledgement reaches the program (2026-12-05)
+
+**Status:** accepted, 2026-12-05 (report 24 §8, the author: "go ahead"). A bug: the code did not
+do what §2.2 says. Model, port, the granted vectors' digests, a daemon test. No wire change.
+
+At 05:15Z on 2026-12-05 KG9NI decoded `KK4ODA-1`'s last 20 bytes and disconnected, and its DISC
+acknowledged them. `KK4ODA-1` logged *sent: 20 bytes of text not delivered: peer disconnected*.
+The engine read the acknowledgement, as §2.2 has it, and ended the session while handling the same
+frame, which empties the queue. The daemon learned of both only from the `disconnected` event,
+whose handling marks every send still waiting as undelivered, before the daemon compared what was
+sent with what was undelivered. So the acknowledgement this ADR added for the case never reached
+the control API's `sent` or the log.
+
+Now the engine keeps what the session ended without delivering, counted before the queue goes
+(`ended_undelivered`, `ended_undelivered_bytes()`), and the daemon resolves the waiting sends
+against it before it sweeps the rest as undelivered
+(`a_reply_the_masters_disc_acknowledges_is_reported_delivered`; taken out, the test reports
+`delivered: false, reason: "peer disconnected"`, as the field log did). Nothing is removed.

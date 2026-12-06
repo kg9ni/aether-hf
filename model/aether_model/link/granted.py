@@ -434,6 +434,16 @@ class GrantConfig:
     link_timeout_s: float = 45.0
     link_timeout_exchanges: float = 4.0
     """Silence ends a session after this many exchanges of the size in use, 45 s at least."""
+    unheard_caller_s: float = 45.0
+    unheard_caller_exchanges: float = 1.0
+    """Silence ends a called station's session after this many exchanges of the size in use,
+    ``unheard_caller_s`` at least, while it has decoded nothing of its caller but the call since
+    its acceptance (ADR-0146). A caller that missed the acceptance calls again within a try's
+    period, about 12 s; a caller that read it keys its first transmission at once, and when the
+    called station reads none of it the caller's next comes after the slot it granted, inside one
+    exchange (40 s after the acceptance on a weak floor path). KG9NI stopped two calls as the
+    acceptance went out (2026-12-05, report 24 §4), and the gateway waited 265 s and 268 s, the
+    floor's four exchanges, for a first header that never came."""
     rate: dict[str, float | int | None] = field(default_factory=dict)
     """Overrides of the rate controller's settings (:class:`RateController`), for benches."""
     initial_mode: int = 0
@@ -792,6 +802,12 @@ class GrantedEngine:
         self._probe_unsent = False
         self.last_probe: ProbeResult | None = None
         self.ended_peer_snr_db: float | None = None
+        self.ended_undelivered = 0
+        """How many of this station's bytes the last session ended without the other station
+        having them in order, counted before the queue was let go. A slave reads the master's DISC,
+        the acknowledgement it carries (ADR-0135) and the end of the session in one frame, so what
+        a daemon reports of its program's messages at the end has only this count to go by
+        (ADR-0135 §7)."""
         self.ladder: list[LadderRung] = []
         """What the other station reported of each measurement (:meth:`measure`): the Test's
         ladder."""
@@ -946,6 +962,9 @@ class GrantedEngine:
         self._idle_windows = 0
         self._ack_owed = False
         self._heard_at = self.now
+        self._caller_heard = False
+        """A frame of the session other than a call has been decoded since it came up: until
+        then a called station's silence lasts ``unheard_caller_s`` (ADR-0146)."""
         self._peer_late_s = 0.0
         """How far past the slot's slack the slave's answers have been seen to start: a
         station whose keying is slower than it declared (CAT keying, a slow card) radiates
@@ -1584,7 +1603,7 @@ class GrantedEngine:
         if name == "link":
             # whole exchanges of the size in use now: the answer that last armed the timer may
             # have moved the link to the floor, whose exchanges are three times as long
-            due = self._heard_at + self._link_timeout()
+            due = self._heard_at + self._silence_limit()
             if due > self.now:
                 self._arm_at("link", due)
             else:
@@ -1692,6 +1711,18 @@ class GrantedEngine:
     def _link_timeout(self) -> float:
         return max(self.cfg.link_timeout_s, self.cfg.link_timeout_exchanges * self._exchange_s())
 
+    def _silence_limit(self) -> float:
+        """How long silence keeps the session: the link timeout, or, at a called station that
+        has decoded nothing of its caller but the call since its acceptance, at most
+        ``unheard_caller_s`` (ADR-0146). The left session is remembered for the whole link
+        timeout all the same, so a caller's header that comes late is answered with a DISC."""
+        if self.role is Role.SLAVE and not self._caller_heard:
+            unheard = max(
+                self.cfg.unheard_caller_s, self.cfg.unheard_caller_exchanges * self._exchange_s()
+            )
+            return min(unheard, self._link_timeout())
+        return self._link_timeout()
+
     def _disc_patience(self) -> float:
         return max(self.cfg.disc_patience_s, self.cfg.disc_patience_exchanges * self._exchange_s())
 
@@ -1702,15 +1733,18 @@ class GrantedEngine:
         own = self._hdr_floor if self.role is Role.MASTER else self._ans_sticky
         self.rate.families = (own, self._wants_floor())
 
-    def _heard(self, frame: SoftFrame) -> None:
+    def _heard(self, frame: SoftFrame, *, call: bool = False) -> None:
         """A decoded frame of the session: the link is alive, and what it read of the path's
-        echo goes to the rate controller (ADR-0087) — the call or the acceptance first."""
+        echo goes to the rate controller (ADR-0087) — the call or the acceptance first. Any frame
+        but a ``call`` says the caller read the acceptance (ADR-0146)."""
+        if not call:
+            self._caller_heard = True
         self._heard_db = frame.snr_db
         self._heard_recent = [*self._heard_recent, frame.snr_db][-self.cfg.family_readings :]
         self._price()
         self.rate.observe_echo(frame.echo, frame.snr_db)
         self._heard_at = self.now
-        self._arm_at("link", self.now + self._link_timeout())
+        self._arm_at("link", self.now + self._silence_limit())
 
     # ── rate and family ───────────────────────────────────────────────
 
@@ -2193,7 +2227,7 @@ class GrantedEngine:
             return False  # another station's call: this one is in a session
         if session == self.session:
             if self._m_end is None and self._grant is None:
-                self._heard(frame)
+                self._heard(frame, call=True)
                 self._schedule_acceptance(session, frame, start, end, floor)
             return False
         self._end_session(f"{src} called again")
@@ -2237,7 +2271,7 @@ class GrantedEngine:
         self.state = State.CONNECTED
         self.role = Role.SLAVE
         self._up_since = self.now
-        self._heard(frame)
+        self._heard(frame, call=True)
         self._measure_lateness(frame)
         self._ans_sticky = floor
         self.actions.append(Event("connected", f"{self.remote_call} (slave)"))
@@ -4020,6 +4054,7 @@ class GrantedEngine:
         )
         was_master = self.role is Role.MASTER
         self.ended_peer_snr_db = self.peer_snr_db
+        self.ended_undelivered = self.tx_undelivered_bytes
         kept = (self._peer_turnaround_s, self._peer_identifier_s, self._silence_level)
         self.state = State.IDLE
         self.role = Role.NONE

@@ -2463,3 +2463,99 @@ def test_a_session_on_an_echoing_path_starts_below_the_rungs_the_echo_breaks() -
         else:
             assert max(f.mode for tx in data for f in tx) <= 2
     assert took[0.01] < took[None]
+
+
+def _step_until(sim: TwoStationSim, done: Callable[[], bool], until: float) -> None:
+    """Step the simulator a tenth of a second at a time until ``done`` or ``until``: it stops
+    at its last event, so the steps keep a clock of their own."""
+    t = sim.t
+    while not done() and t < until:
+        t += 0.1
+        sim.run(until=t)
+        sim.t = max(sim.t, t)
+
+
+@pytest.mark.parametrize("air", [WIDE, NARROW], ids=["2300", "500"])
+def test_a_called_station_whose_caller_stopped_leaves_after_unheard_caller_s(
+    air: AirInterface,
+) -> None:
+    """KG9NI stopped two calls as the called station's acceptance went out (2026-12-05, report 24
+    §4), and the gateway waited 265 s and 268 s, the floor's four exchanges, for a first header
+    that never came. A called station that has decoded nothing of its caller but the call leaves
+    one exchange after the last try it heard, 55.4 s here (ADR-0146)."""
+
+    def stopped(**cfg: object) -> float:
+        a, b = _pair(air, **cfg)
+        sim = TwoStationSim(a, b, snr_db=-4.0, seed=3)
+        a.connect("KK4XYZ")
+        _step_until(sim, lambda: b.state is State.CONNECTED, 120.0)
+        assert b.state is State.CONNECTED, "the call was answered"
+        a.abort()
+        accepted = sim.t
+        _step_until(sim, lambda: b.state is not State.CONNECTED, accepted + 600.0)
+        assert _ended(sim, 1) == "disconnected:link timeout", sim.events(1)
+        return sim.t - accepted
+
+    # an exchange from the last part of the try it heard: a both-ways try's tone part ends 5.4 s
+    # after the OFDM part it was accepted on
+    assert 55.0 <= stopped() <= 61.5
+    # the whole link timeout before (ADR-0146 §1)
+    assert stopped(unheard_caller_s=math.inf) > 100.0
+
+
+@pytest.mark.parametrize("air", [WIDE, NARROW], ids=["2300", "500"])
+def test_a_called_station_that_hears_its_caller_keeps_the_whole_link_timeout(
+    air: AirInterface,
+) -> None:
+    """Once the called station has read a frame of its caller other than the call, silence
+    ends the session only after the link timeout, as before (ADR-0146): a path that dies in
+    the middle of a transfer is not cut short."""
+    a, b = _pair(air)
+    went: list[float] = []
+
+    def schedule(t: float) -> float:
+        return -60.0 if went and t > went[0] else 8.0
+
+    sim = TwoStationSim(a, b, snr_schedule=schedule, seed=5)
+    a.connect("KK4XYZ")
+    a.send(b"z" * 3000)
+    _step_until(sim, lambda: b.stats.bytes_delivered > 0, 300.0)
+    assert b.stats.bytes_delivered > 0, "data arrived"
+    went.append(sim.t)
+    _step_until(sim, lambda: b.state is State.IDLE, went[0] + 900.0)
+    assert _ended(sim, 1) == "disconnected:link timeout", sim.events(1)
+    assert sim.t - went[0] > 60.0, "the whole link timeout"
+
+
+@pytest.mark.parametrize("air", [WIDE, NARROW], ids=["2300", "500"])
+def test_a_called_station_that_reads_none_of_its_callers_first_transmission_stays_for_the_next(
+    air: AirInterface,
+) -> None:
+    """A caller that read the acceptance keys its first transmission at once; when the called
+    station reads none of it, the caller's next comes after the slot it granted, 40 s after the
+    acceptance on a weak floor path with a full transmission to send. The shorter silence is one
+    exchange, so the session goes on (ADR-0146 §2); 45 s from the try had cut it 41 s after the
+    acceptance."""
+
+    def first_lost(**cfg: object) -> bool:
+        a, b = _pair(air, **cfg)
+        sims: list[TwoStationSim] = []
+
+        def unheard(rx: int, container: Container, t0: float) -> bool:
+            sim = sims[0]
+            if rx != 1 or not sim.radiated(1):
+                return False
+            accepted = sim.radiated(1)[0][1]
+            after = [tx for tx in sim.radiated(0) if tx[0] > accepted]
+            return not after or after[0][0] - 1e-6 <= t0 <= after[0][1]
+
+        sim = TwoStationSim(a, b, snr_db=-12.0, seed=3, unheard=unheard)
+        sims.append(sim)
+        a.send(b"x" * 4000)
+        a.connect("KK4XYZ")
+        left = lambda: any(e.startswith("disconnected") for e in sim.events(1))  # noqa: E731
+        _step_until(sim, lambda: b.stats.bytes_delivered > 0 or left(), 300.0)
+        return b.stats.bytes_delivered > 0
+
+    assert first_lost(), "the caller's data arrived in the session"
+    assert not first_lost(unheard_caller_exchanges=0.0), "45 s alone cuts it (the check can fail)"

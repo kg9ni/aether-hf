@@ -324,7 +324,7 @@ stateDiagram-v2
 | Armed | — | decoded too late | forfeit (count it) | Anchored |
 | Window | `send()` or slot reached | something queued; fits | ANS + data, `not_after = window_end − duration` | Anchored |
 | Anchored | DISC decoded | this session | DISC_ACK in the DISC's slot, the closing identifier behind it; end "peer disconnected"; hold own initiatives to the master's identifier's latest end (R13) | Idle |
-| any | `link` timer | — | end "link timeout"; the closing identifier alone, after carrier sense | Idle |
+| any | `link` timer | — | end "link timeout"; the closing identifier alone, after carrier sense. Until it has decoded a frame of the master other than a try of the call, the timer is one exchange (45 s at least) from the last try heard, not the link timeout (ADR-0146) | Idle |
 | Idle | `ident` timer | identifier owed (the DISC_ACK did not go out, or none was asked for an exchange) | the closing identifier alone, after carrier sense | Idle |
 | any | detection, announcement, phantom | — | **nothing** | — |
 

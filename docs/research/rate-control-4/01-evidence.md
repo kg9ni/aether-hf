@@ -257,3 +257,15 @@ case to act on, on the air or in the weak tier.
 
 Not checked: KG9NI's own side (his readings of KK4ODA-1's frames, his transmit chain); what makes
 a path's readings overstate what its data frames meet, as his seemed to.
+
+## 8. KG9NI's side, 2026-12-05
+
+The two-sided recordings this review waits for came on 2026-12-05
+(`docs/research/link-architecture/24-radiopost-kg9ni-beta190.md`). On 20 m the path was 6 dB
+weaker from `KK4ODA-1` to KG9NI than back. The strong direction delivered as the bench says: rung 4
+at the first copy down to −8.7 dB. The weak direction did not: tone-36 failed every copy it detected
+at −12.0 to −16.8 dB, where ITU Moderate decodes 15 of 16 at −12 dB (§4.2), and 6 of 14 data
+transmissions were never detected. Noise bursts of 1–1.5 s, 8–10 dB over the noise, were in 10 % of
+KG9NI's unkeyed audio, and two undetected transmissions met one each. No echo: the delay profile at
+KG9NI is noise at those levels. A harness path for this review would need such bursts. On 40 m the
+start's rung 8 from a −0.6 dB reading carried KG9NI's 348-byte opening in 25.7 s.

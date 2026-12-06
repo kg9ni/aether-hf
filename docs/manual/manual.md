@@ -5,9 +5,9 @@
 | | |
 |---|---|
 | **Status** | Current |
-| **Version** | 1.41.0 |
+| **Version** | 1.44.0 |
 | **Updated** | 2026-12-05 |
-| **Describes** | Aether HF 0.2.0-beta.190 |
+| **Describes** | Aether HF 0.2.0-beta.192 |
 | **Licence** | CC BY 4.0 |
 
 This manual shows you how to set up Aether, make contacts with it, and use it with Winlink
@@ -386,6 +386,7 @@ hides it until there is something new to say.
 | Disconnect held | The external program asked to disconnect after minutes without writing anything, while its message is still going: Winlink Express does this 5 minutes after it sends a message. The transfer goes on, as it can finish within 15 minutes | Nothing, to let it finish. **Disconnect** closes once what is queued has gone; **Abort** closes now; **×** hides it for this disconnect (the session banner still shows the session) |
 | Clipping | More than 0.1 % of the audio heard over the last ten seconds reached full scale | Turn the radio's audio output or the sound card's input down. **×** hides it until the audio stops clipping and clips again |
 | Power | The radio's power setting, read over CAT from a Kenwood or a Yaesu, is above **Power** in Setup step 1 | Turn the radio's power down, or correct **Power**. **×** hides it until the radio's setting or Setup's changes |
+| Radio moved | During the last call, probe or session the radio's dial changed, read over CAT, rigctld or FLRig. Aether never moves the radio then, so another program moved it (a scanning linbpq or Trimode, a program tuning through FLRig or rigctld) or the knob did. What Aether sent after the move went out on the new dial | Stop the other program's scan while you call (linbpq: `RADIO <port> SCANSTOP`), or leave the knob alone during a contact. **×** hides it until the radio is moved during another contact; the next contact clears it |
 | VarAC | VarAC is on this computer and not set up for Aether, or a new version of Aether changed what its VarAC profile needs | **Set up** or **Update**, then **Switch to VarAC default** if you want; **×** stops this offer ([VarAC in one step](#varac-in-one-step)) |
 | Sound card in another USB port | The radio interface is in another USB port, where Windows names it again with a number, and Aether is using it under that name | **Keep** saves the new name in Setup step 2 (the modem restarts); **×** hides it until the sound card changes. Check the device's settings in Windows ([The computer](#the-computer)) |
 | Radio mode | The radio is in a mode that does not send the modem's audio on your sideband (LSB, CW, AM, FM, RTTY), as after a phone contact. Nothing is transmitted until it reads USB or its data mode | Nothing, when it says Aether is setting the radio back. Otherwise set the radio to USB or its data mode yourself; **Setup step 2** opens **Radio mode** |
@@ -668,7 +669,11 @@ quiet leaves the signal inside the sound card's own noise.
     station stopped answering calls after Aether answered (linbpq does that when another of its
     modems has the radio), the identifier waits until the program answers calls again, nine
     minutes at most: *Identifying as N1CALL once the external program answers calls again (9 min
-    at most)*. Calls, probes, beacons and KISS frames carry no identifier of their own.
+    at most)*. The identifier goes on the dial the call or probe went on. If another program or
+    the knob has moved the radio since, Aether tunes it back there for the identifier (with CAT,
+    rigctld or FLRig) and returns it afterwards; the banner names the dial, *Identifying as N1CALL
+    on 3.5900 MHz in 15 s*. A call whose tries went on several dials is identified on each.
+    Calls, probes, beacons and KISS frames carry no identifier of their own.
   - The US rules cap an automatic Morse identifier at 20 wpm, whatever is set here. The speed is
     marked when the cap applies. A session longer than ten minutes is not identified in between,
     by either method: see [The rules](#19-the-rules).
@@ -1573,6 +1578,34 @@ Aether is the modem. Each is set up in its own window, and each has its own manu
   radio with RMS Trimode ([Several programs on one station](#25-several-programs-on-one-station)).
 - **RadioPost's logs** travel in the zips Aether sends ([Sending files](#sending-files)).
 
+**RadioPost on another computer.** Aether runs on the computer wired to the radio. RadioPost can
+run on another computer on your own network, such as one in the house while the radio, its
+interface and a Raspberry Pi are in a barn. Aether then asks RadioPost for a token, a password
+you choose, at every connection.
+
+1. Close Aether on the radio's computer (`sudo systemctl stop aetherd` for the modem running on
+   its own). Open its `station.toml` ([where Aether keeps its files](#4-installing-aether);
+   `/etc/aetherd/station.toml` for the modem running on its own) and set:
+
+   ```toml
+   [control]
+   bind = "0.0.0.0:8515"
+   token = "a long random string"
+   ```
+
+   Aether does not start with an address other than `127.0.0.1` and no token.
+2. Start Aether again. Its own window, and any program on the same computer, need no token.
+3. In RadioPost on the other computer, type the radio computer's name or address in **Modem**,
+   such as `ws://barn-pi:8515/v1`. A **Token** box opens under it: type the same token there.
+   RadioPost 0.1.0-beta.51 and later have the box. RadioPost Gateway has it in its Setup.
+
+- The token crosses your network in plain text. It keeps other people on that network from
+  keying your radio. It is no protection across the Internet: do not open port 8515 on your
+  router.
+- A browser cannot send the token, so Aether's own window opens from another computer only
+  through SSH: run `ssh -N -L 8516:127.0.0.1:8515 barn-pi` and open `http://127.0.0.1:8516/`.
+  Port 8516 keeps clear of an Aether on the house computer itself.
+
 RadioPost's manual covers the rest:
 [what you need](https://github.com/KK4ODA/RadioPost/blob/main/docs/manual/manual.md#3-what-you-need),
 [calling a gateway](https://github.com/KK4ODA/RadioPost/blob/main/docs/manual/manual.md#8-calling-a-gateway),
@@ -1816,6 +1849,15 @@ sending. The cures are the ones above.
 and the program points at `127.0.0.1` and the right port. With *External program* radio control, the program must be attached
 before the window can transmit.
 
+**RadioPost on another computer says *Aether asks for the token*, or *Aether refused the
+token*.** Aether on the radio's computer has a token in its `station.toml`, and RadioPost sent
+none, or another. Type the token from `station.toml` in RadioPost's **Token** box
+([RadioPost](#23-radiopost)).
+
+**RadioPost on another computer says Aether cannot be reached, *is it running?*** Check that
+Aether runs on the radio's computer, that `[control] bind` is `0.0.0.0:8515` and not
+`127.0.0.1:8515`, and that a firewall on that computer lets port 8515 in from your network.
+
 **The Modem lamp is red.** The modem has stopped or is restarting. Wait a few seconds after a save. If it
 stays red, restart Aether and look at its log (**Help** › **Open the configuration folder**, then the
 `logs` folder).
@@ -2006,3 +2048,6 @@ in `CONTRIBUTING.md` and `docs/MAINTAINING.md`.
 | 1.39.0 | 2026-12-02 | Setup step 2's **Radio mode** ([Step 2. Radio interface](#step-2-radio-interface)): with CAT, rigctld or FLRig, Aether reads the radio's mode, transmits nothing while it is in LSB, CW, AM, FM or RTTY, and sets it back to the data mode (the default) or USB, or only says so (*Check only*). A **Radio mode** banner says so on every tab ([Banners](#banners)). A home station left in LSB after a phone contact had failed a session with nothing to say why. |
 | 1.40.0 | 2026-12-03 | [Step 4](#step-4-modem-settings): an external program's `RETRIES` sets how many tries its own calls make, up to 15 (ADR-0126 §12); **Call tries** decides the other calls. linbpq sends its port's `RETRIES` line to the modem. |
 | 1.41.0 | 2026-12-05 | [Radio dial](#radio-dial): with CAT, rigctld or FLRig keying, a scan does not move the radio while the radio says it is transmitting for another program, such as Mercury or Data2G on a RadioPost gateway, nor for 10 s after, and the radio waits the same way before going back to its first dial (ADR-0129 §18). |
+| 1.42.0 | 2026-12-05 | The **Radio moved** banner ([Banners](#banners)): with CAT, rigctld or FLRig keying, a dial that changes during a call, a probe or a session is said once, in the log and across every tab, with where it went. KG9NI's linbpq moved the radio to three other channels during a call, and the call's tries went out there with no word of it (2026-12-05). |
+| 1.43.0 | 2026-12-05 | [Step 4](#step-4-modem-settings): the identifier of a call or probe that led to no session goes on the dial the call or probe went on, Aether tuning the radio back there and returning it after; the banner names the dial when the radio is elsewhere. Three of KG9NI's seven such identifiers went out on another band (2026-12-05). |
+| 1.44.0 | 2026-12-05 | [RadioPost](#23-radiopost): RadioPost on another computer of the station's network, with `[control] bind` and a `token` in `station.toml` and the same token in RadioPost's **Token** box (RadioPost 0.1.0-beta.51); Aether's own window from there through SSH. [Troubleshooting](#28-troubleshooting): what RadioPost says when the token is missing or wrong, and when it cannot reach Aether. |

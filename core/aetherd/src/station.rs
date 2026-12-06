@@ -25,9 +25,11 @@ mod beacons;
 mod centre;
 mod claims;
 mod datagrams;
+mod dial_watch;
 mod fieldtest;
 mod gaps;
 mod host;
+mod identifier_dial;
 mod keyed_audio;
 mod latency;
 mod radio_hold;
@@ -892,6 +894,8 @@ struct IdentifierState {
     /// The callsign whose required identifier the log last said goes out though the setting is
     /// off: said once at start and once when the callsign changes.
     noted_required: Option<String>,
+    /// The dials the setup went on, and where its identifier goes (ADR-0055 §6).
+    dials: identifier_dial::IdentifierDials,
 }
 
 /// How long after a contact-setup transmission that led to no session the station waits,
@@ -1176,6 +1180,9 @@ pub struct Station<P: Ptt> {
     recording_tail: Option<RecordingTail>,
     /// The radio's own readings for the recording running, and the operator's marks in it.
     radio_reads: radio_reads::RadioReads,
+    /// The radio's dial watched during a contact: a move another program makes is said
+    /// (report 24 §6).
+    dial_watch: dial_watch::DialWatch,
     /// The radio's mode, as last read, and the changes asked of it.
     rig_mode: radio_mode::ModeWatch,
     /// Whether the radio's audio changes when it is keyed (`keyed_audio.rs`): watched only on
@@ -1339,7 +1346,7 @@ pub struct Station<P: Ptt> {
     /// The station's callsigns and the programs' claims on them; whose session is whose
     /// (ADR-0106).
     claims: claims::Claims,
-    /// A control-API radio lease that parks a scanning host (ADR-0146).
+    /// A control-API radio lease that parks a scanning host (ADR-0147).
     radio_hold: radio_hold::RadioHold,
     /// Counters, for display.
     pub stats: StationStats,
@@ -1421,6 +1428,7 @@ impl<P: Ptt> Station<P> {
             capture_skips_at: VecDeque::new(),
             recording_tail: None,
             radio_reads: radio_reads::RadioReads::default(),
+            dial_watch: dial_watch::DialWatch::default(),
             rig_mode: radio_mode::ModeWatch::default(),
             keyed_audio: None,
             released_at: f64::NEG_INFINITY,
@@ -1854,6 +1862,11 @@ impl<P: Ptt> Station<P> {
     /// quiet 20 s before the operator set the dial, and read a cut 24 dB deep where the radio made
     /// a few (report 14 §7.1).
     pub(crate) fn read_dial(&mut self, hz: u64, now: f64) {
+        // during a contact the station keeps the radio where it is: a reading that differs is
+        // another program's move, or the knob's (report 24 §6)
+        if let Some(from) = self.frequency.value.filter(|&old| old != hz) {
+            self.note_dial_moved(from, hz, now);
+        }
         if self
             .frequency
             .value
@@ -1912,7 +1925,7 @@ impl<P: Ptt> Station<P> {
 }
 
 impl Station<Box<dyn crate::ptt::Ptt>> {
-    /// Replace the keying backend after a live `config.set` of `ptt.*` (ADR-0146).
+    /// Replace the keying backend after a live `config.set` of `ptt.*` (ADR-0147).
     ///
     /// Releases any keyed transmission first. The old interface is dropped; a sticky `FLRig`
     /// after `ptt.kind = "none"` or `"flrig_dial"` is what this avoids.
@@ -2100,12 +2113,19 @@ impl<P: Ptt> Station<P> {
     /// Resolve the messages the other station now has all of: the stream handed to the
     /// engine this session, less what it has not yet delivered in order.
     fn note_arrivals(&mut self) {
-        if self.link.is_none() || self.sent_marks.is_empty() {
+        if self.link.is_none() {
             return;
         }
-        let arrived = self
-            .link_sent
-            .saturating_sub(self.engine.tx_undelivered_bytes());
+        self.resolve_arrived(self.engine.tx_undelivered_bytes());
+    }
+
+    /// Resolve the messages whose every byte is in the stream the other station has: all the
+    /// stream handed to the engine this session, less `undelivered`.
+    fn resolve_arrived(&mut self, undelivered: usize) {
+        if self.sent_marks.is_empty() {
+            return;
+        }
+        let arrived = self.link_sent.saturating_sub(undelivered);
         while self.sent_marks.front().is_some_and(|m| m.end <= arrived) {
             let Some(mark) = self.sent_marks.pop_front() else {
                 break;
@@ -2589,6 +2609,8 @@ impl<P: Ptt> Station<P> {
             "waiting": queued,
             "held_by": held.map(|(id, _)| id),
             "latest_in_s": latest_s,
+            // the dial it goes on, the setup's (ADR-0055 §6)
+            "dial_hz": self.identifier_dial(),
         })
     }
 
@@ -2647,7 +2669,7 @@ impl<P: Ptt> Station<P> {
     /// # Errors
     /// With the reason, in a sentence for the operator.
     pub fn tune_to(&mut self, hz: u64) -> Result<(), String> {
-        self.dial_movable()?;
+        self.dial_movable_to(Some(hz))?;
         self.ptt
             .inner_mut()
             .set_frequency_hz(hz)
@@ -2672,6 +2694,16 @@ impl<P: Ptt> Station<P> {
     /// # Errors
     /// What holds it, in a sentence for the operator.
     pub(crate) fn dial_movable(&self) -> Result<(), String> {
+        self.dial_movable_to(None)
+    }
+
+    /// [`Self::dial_movable`] for a move to `to`: a tune to the dial a queued identifier goes on
+    /// is never refused for it (ADR-0055 §6). KG9NI's program tuned the radio back to the call's
+    /// dial and was refused, the identifier waiting held the band the radio had been moved to.
+    ///
+    /// # Errors
+    /// What holds it, in a sentence for the operator.
+    fn dial_movable_to(&self, to: Option<u64>) -> Result<(), String> {
         if self.transmitting || !self.playback.is_empty() {
             return Err("a transmission is on the air".into());
         }
@@ -2696,11 +2728,20 @@ impl<P: Ptt> Station<P> {
         // a busy channel and the dial list refused him "the station is transmitting", which it
         // was not (2026-09-29). What does belong to this dial — an answer, the identifier after
         // a session, a tone or drive bursts the operator is watching — holds it.
-        if let Some(what) = self.pending.iter().find_map(holds_the_dial) {
+        let its_own = |next: &&Outgoing| {
+            matches!(next, Outgoing::Identifier)
+                && to.is_some_and(|hz| self.identifier.dials.is_on(hz))
+        };
+        if let Some(what) = self
+            .pending
+            .iter()
+            .filter(|next| !its_own(next))
+            .find_map(holds_the_dial)
+        {
             return Err(format!("{what} is waiting to go out on this frequency"));
         }
         // linbpq may hold the shared HF radio on another INTERLOCK port while this
-        // modem is Idle (ADR-0146 / KG9NI: never cut a connection in progress).
+        // modem is Idle (ADR-0147 / KG9NI: never cut a connection in progress).
         if let Some(why) = crate::bpq_share::foreign_hf_busy() {
             return Err(why);
         }
@@ -3398,6 +3439,7 @@ impl<P: Ptt> Station<P> {
         }
         self.pump();
         self.advance_identifier(now);
+        self.advance_identifier_dial(now);
         self.advance_centre(now);
         self.advance_recording_tail(now);
         self.advance_test();
@@ -3406,6 +3448,7 @@ impl<P: Ptt> Station<P> {
         self.advance_call_bandwidth(now);
         self.advance_bandwidth(now);
         self.advance_scan(now);
+        self.advance_dial_watch(now);
         self.read_radio(now);
         Ok(())
     }
@@ -4662,6 +4705,13 @@ impl<P: Ptt> Station<P> {
                         self.session_began(&detail);
                         connected = true;
                     } else if name == "disconnected" {
+                        // What the session's last frame acknowledged counts before the rest is
+                        // swept away: a slave reads the master's DISC, the acknowledgement it
+                        // carries and the end in one frame, and KK4ODA-1 had logged 20 bytes
+                        // KG9NI had decoded as not delivered (2026-12-05, ADR-0135 §7)
+                        if self.link.is_some() {
+                            self.resolve_arrived(self.engine.ended_undelivered_bytes());
+                        }
                         self.session_ended(&detail);
                     }
                     let detail = self.probe_outcome(name, detail);
@@ -4732,6 +4782,8 @@ impl<P: Ptt> Station<P> {
         if self.pending.is_empty() {
             self.feed_datagram(now);
         }
+        // an identifier goes on its setup's dial: the radio is put there first (ADR-0055 §6)
+        self.identifier_to_its_dial(now);
         if self.pending.is_empty() || self.held_for_busy(now) {
             return;
         }
@@ -4766,6 +4818,11 @@ impl<P: Ptt> Station<P> {
         let Some(next) = self.pending.front() else {
             return true;
         };
+        // the identifier waits for the radio to be put on its dial, which waits for another
+        // program's transmission on the radio to end (ADR-0055 §6, ADR-0129 §18)
+        if matches!(next, Outgoing::Identifier) && self.identifier.dials.waiting_to_tune {
+            return true;
+        }
         if matches!(next, Outgoing::Frames(..) | Outgoing::Datagram { .. })
             && now < self.engine.hold_until() - 1e-9
         {
@@ -4865,6 +4922,12 @@ impl<P: Ptt> Station<P> {
             if self.identifier.setup_at.is_none() {
                 self.identifier.setup_first = Some(now);
                 self.identifier.held_said = false;
+                self.identifier.dials.setup.clear();
+            }
+            // the dial the rules check read before the key: the identifier goes there
+            // (ADR-0055 §6)
+            if let Some(hz) = self.frequency.value {
+                self.identifier.dials.went_on(hz);
             }
             self.identifier.setup_at = Some(now);
             self.identifier.setup_call.clone_from(&self.engine.my_call);
@@ -5739,7 +5802,7 @@ impl<P: Ptt> Station<P> {
             );
         }
         self.identifier.setup_at = None;
-        self.pending.push_back(Outgoing::Identifier);
+        self.queue_setup_identifier();
     }
 
     /// The program that stood the station aside after the setup transmission at `at`, when one
@@ -6629,7 +6692,7 @@ fn holds_the_dial(next: &Outgoing) -> Option<&'static str> {
         Outgoing::Frames(frames, _) if is_beacon(frames) => None,
         Outgoing::Datagram { .. } => None,
         Outgoing::Frames(..) | Outgoing::Link(..) => Some("an answer"),
-        Outgoing::Identifier => Some("the Morse identifier"),
+        Outgoing::Identifier => Some("the identifier"),
         Outgoing::Drive(_) | Outgoing::Pause { .. } => Some("a drive check"),
         Outgoing::Audio { tone: true, .. } => Some("a tuner tone"),
         Outgoing::Audio { .. } => Some("a keying test"),
@@ -8745,7 +8808,7 @@ mod tests {
     }
 
     /// Run one station alone, hearing silence, for `seconds` or until `done`.
-    fn run_alone<P: Ptt>(
+    pub(super) fn run_alone<P: Ptt>(
         station: &mut Station<P>,
         seconds: f64,
         mut done: impl FnMut(&Station<P>) -> bool,
@@ -9204,6 +9267,44 @@ mod tests {
         assert!(pending.is_empty(), "{pending:?}");
         let names: Vec<&str> = recent.iter().map(|d| d.reference.as_str()).collect();
         assert_eq!(names, ["m0", "m1", "m2", "m3"]);
+    }
+
+    #[test]
+    fn a_reply_the_masters_disc_acknowledges_is_reported_delivered() {
+        // KG9NI's RadioPost disconnected 0.2 s after it had KK4ODA-1's last 20 bytes, and the
+        // master's DISC acknowledged them (ADR-0135); KK4ODA-1 logged them as not delivered, its
+        // sends swept up as undelivered before the acknowledgement was counted (2026-12-05,
+        // ADR-0135 §7)
+        let mut air = Air::new(1.0, 0.0005);
+        air.a.connect("KK4XYZ").expect("idle");
+        air.run(60.0, |a, b| a.connected() && b.connected());
+        air.b.send_tracked(b"the reply\n", "r1");
+        let mut got = Vec::new();
+        // a block of the test air is 4096 samples, 85 ms
+        for _ in 0..1200 {
+            air.run(0.1, |_, _| false);
+            got.extend(air.a.take_received());
+            if got.ends_with(b"the reply\n") {
+                break;
+            }
+        }
+        assert_eq!(got, b"the reply\n");
+        assert_eq!(
+            air.b.delivery_status().0,
+            ["r1"],
+            "the master has not yet said it has the reply"
+        );
+        air.a.disconnect();
+        air.run(60.0, |a, b| !a.connected() && !b.connected());
+        assert_eq!(
+            air.b.take_deliveries(),
+            [Delivery {
+                reference: "r1".to_owned(),
+                bytes: 10,
+                delivered: true,
+                reason: None,
+            }]
+        );
     }
 
     // ── the regulatory gate (ADR-0018) ───────────────────────────────────

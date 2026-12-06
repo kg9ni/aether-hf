@@ -87,3 +87,44 @@ calls again*, and the log says once *held: …* and, at the limit, *going now th
 Not changed: an identifier that waits the full nine minutes still keys over the other modem's
 session if that session is longer; the station cannot tell what holds the radio. Test:
 `an_owed_identifier_waits_while_the_program_that_answered_stands_the_station_aside`.
+
+## 6. Amendment, 2026-12-05: the identifier goes on the dial its setup went on
+
+The station kept when a setup went and as which callsign, and not on which dial. KG9NI's seven
+setup identifiers of 2026-12-05 went out on the call's dial twice, on another channel of the same
+band twice, and on another band three times: linbpq's scan moved the radio through FLRig during
+and after the calls, and RadioPost tuned it for its next listen (report 24 §7). At 01:28:28Z a
+program's tune back to the call's dial was refused, *the Morse identifier is waiting to go out on
+this frequency*, the frequency being the band the radio had been moved to. §97.119(a) asks for the
+identifier on the transmitting channel.
+
+The rule now:
+
+1. Each setup transmission's dial is kept as the rules check read it before the key: one within
+   50 Hz (`KNOB_TOLERANCE_HZ`) is one dial, and at most four (`SETUP_DIALS_MAX`) are kept, in the
+   order the setup first went on each.
+2. When the identifier falls due it goes once on each of those dials. As each starts, the station
+   tunes the radio to its dial where the keying can tune (CAT, rigctld, FLRig), and restarts its
+   receiver, as a scan's move does. Not under another program's transmission on the radio, nor in
+   the 10 s after it (ADR-0129 §18): the identifier waits with the tune.
+3. After the last, the radio goes back to the dial it was on before the first tune, if it is still
+   where the station put it. A radio moved again meanwhile is left where it was moved.
+4. A `frequency.set` to the dial of the identifier queued is never refused for it. A tune to any
+   other dial is refused while it waits, as before.
+5. Where the radio cannot be tuned, or refuses the tune, the identifier goes out where the radio
+   is, and the log says once that the dials differ.
+6. A call, probe or session that begins before the identifiers have all gone takes the radio where
+   it is: the dials left are dropped, and the radio is not put back.
+
+The log says each tune (*the radio tuned to 3.5900 MHz, where the call went, for the identifier;
+back to 14.1070 MHz after*) and the return. `status.identifier.setup.dial_hz` names the dial, and
+the panel's banner says it when the radio is elsewhere (*Identifying as N1CALL on 3.5900 MHz in
+15 s*).
+
+Not changed: a radio another program moves between the tune and the key still carries the
+identifier where that program put it. The rules check reads the dial before the key only when its
+reading is over 2 s old, so the station may not see such a move. In stock Aether a keying that can
+read the dial can also tune it, so item 5 is reached when a tune is refused. Tests in
+`station/scan.rs`: `a_setup_identifier_goes_on_each_dial_its_call_went_on`,
+`a_tune_to_the_identifiers_dial_is_not_refused_for_it` and
+`an_identifier_the_radio_cannot_be_tuned_for_says_where_it_goes`.

@@ -533,24 +533,28 @@ function noteSetupIdentifier(status) {
   const holder = setup.held_by == null ? null : (status.claims ?? []).find((c) => c.id === setup.held_by);
   const heldBy =
     setup.held_by == null ? null : !holder ? "a program" : holder.kind === "host" ? "the external program" : programName(holder);
-  setupIdentifier = { ...setup, heldBy, dueMs: same ? setupIdentifier.dueMs : dueMs };
+  // where the radio is, so the banner names the identifier's dial when it is another (ADR-0055 §6)
+  setupIdentifier = { ...setup, heldBy, radioHz: status.frequency_hz ?? null, dueMs: same ? setupIdentifier.dueMs : dueMs };
 }
 
 function setupIdentifierText() {
   const id = setupIdentifier;
   const why = SETUP_AFTER[id.after] ?? SETUP_AFTER.call;
-  if (id.waiting) return `Identifying as ${id.as} once the channel is clear, after ${why}.`;
+  // the dial it goes on, said when the radio is elsewhere: the station tunes it there first
+  const elsewhere = id.dial_hz && id.radioHz && Math.abs(id.dial_hz - id.radioHz) > 50;
+  const as = elsewhere ? `${id.as} on ${(id.dial_hz / 1e6).toFixed(4)} MHz` : id.as;
+  if (id.waiting) return `Identifying as ${as} once the channel is clear, after ${why}.`;
   if (id.heldBy) {
     const minutes = Math.max(1, Math.ceil((id.latest_in_s ?? 0) / 60));
-    return `Identifying as ${id.as} once ${id.heldBy} answers calls again (${minutes} min at most), after ${why}.`;
+    return `Identifying as ${as} once ${id.heldBy} answers calls again (${minutes} min at most), after ${why}.`;
   }
   // in steps of five, as the other countdowns move with the status reads: the banner is read
   // aloud by a screen reader each time it changes
   const left = Math.ceil((id.dueMs - Date.now()) / 1000);
   const seconds = left > 5 ? Math.ceil(left / 5) * 5 : left;
   return seconds > 0
-    ? `Identifying as ${id.as} in ${seconds} s, after ${why}.`
-    : `Identifying as ${id.as} now, after ${why}.`;
+    ? `Identifying as ${as} in ${seconds} s, after ${why}.`
+    : `Identifying as ${as} now, after ${why}.`;
 }
 
 // " for RadioPost gateway": the program whose call or session is under way, from its claim
@@ -7531,6 +7535,7 @@ function wire() {
   wireHostapps();
   wireClipping();
   wirePower();
+  wireDialMoved();
   $("radio-cwid-wpm").addEventListener("input", showCwidCap);
   $("radio-identify-by").addEventListener("change", showIdentifyBy);
   $("radio-cwid").addEventListener("change", () => {
@@ -8371,6 +8376,7 @@ function applyFaults(status) {
     : "Why the modem cannot hear or transmit, or which settings it had to start from, and what to do";
   applyAudioMoved(status.audio_card ?? null);
   applyPower(status.power ?? null);
+  applyDialMoved(status.dial_moved ?? null);
   applyRadioMode(status.radio_mode ?? null);
 }
 
@@ -8396,6 +8402,32 @@ function wirePower() {
   $("btn-power-dismiss").addEventListener("click", () => {
     writeStored(POWER_DISMISSED_KEY, $("power-banner").dataset.pair || null);
     $("power-banner").hidden = true;
+  });
+}
+
+// ── the radio moved during a call, a probe or a session (report 24 §6) ─
+// Aether never moves the radio during a contact, so a dial that changed then was moved by another
+// program or at the radio, and what Aether sent after went out there. Kept until the next contact
+// begins; × hides this move.
+const DIAL_MOVED_DISMISSED_KEY = "aether.dialMovedDismissed";
+
+function applyDialMoved(moved) {
+  const banner = $("dial-moved-banner");
+  if (!moved) {
+    banner.hidden = true;
+    return;
+  }
+  const mhz = (hz) => `${(hz / 1e6).toFixed(4)} MHz`;
+  $("dial-moved-banner-text").textContent =
+    `The radio was moved from ${mhz(moved.from_hz)} to ${mhz(moved.to_hz)} during the ${moved.during} with ${moved.remote}, by another program or at the radio: what Aether sent after went out on ${mhz(moved.to_hz)}.`;
+  banner.dataset.at = String(moved.at_ms);
+  banner.hidden = readStored(DIAL_MOVED_DISMISSED_KEY) === String(moved.at_ms);
+}
+
+function wireDialMoved() {
+  $("btn-dial-moved-dismiss").addEventListener("click", () => {
+    writeStored(DIAL_MOVED_DISMISSED_KEY, $("dial-moved-banner").dataset.at || null);
+    $("dial-moved-banner").hidden = true;
   });
 }
 

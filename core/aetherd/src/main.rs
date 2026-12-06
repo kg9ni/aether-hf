@@ -813,7 +813,7 @@ fn sync_kiss(station: &mut Station<Box<dyn Ptt>>, daemon: &mut DaemonState) {
 /// How often a KISS port that would not open is tried again.
 const KISS_RETRY: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Rebuild the keying backend after a live `config.set` of `ptt.*` (ADR-0146).
+/// Rebuild the keying backend after a live `config.set` of `ptt.*` (ADR-0147).
 fn sync_ptt(station: &mut Station<Box<dyn Ptt>>, daemon: &mut DaemonState) {
     if !daemon.take_ptt_rebuild() {
         return;
@@ -1706,7 +1706,7 @@ fn publish_station(
         if name == "scan" {
             control.publish(&Event::new("scan", station.scan_event()));
         }
-        // a radio lease taken or released (ADR-0146): panels follow without waiting for news
+        // a radio lease taken or released (ADR-0147): panels follow without waiting for news
         if name == "radio" {
             control.publish(&Event::new("radio", station.radio_hold_status()));
         }
@@ -1752,7 +1752,7 @@ fn publish_station(
         control.publish(&Event::new("arriving", json!({ "on": on })));
     }
     // a control-API radio lease: host PENDING / CANCELPENDING, and a `radio` event for panels
-    // (ADR-0146)
+    // (ADR-0147)
     for on in station.take_radio_hold_news() {
         control.publish(&Event::new("radio_hold", json!({ "on": on })));
         control.publish(&Event::new("radio", station.radio_hold_status()));

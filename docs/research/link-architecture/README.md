@@ -194,6 +194,13 @@ It is faster than ADR-0068 on bulk and exchange traffic.
    pieces (ADR-0135 §6) and one to a first grant too small for a welcome in tone frames
    (ADR-0144); Trimode not hanging up after `FQ` for 30.3 s, as on 2026-11-07; a disconnect that
    ran as designed; and the first early `PENDING` seen working on the air.
+24. [24-radiopost-kg9ni-beta190.md](24-radiopost-kg9ni-beta190.md): KG9NI's twelve RadioPost
+   calls to the scanning gateway (2026-12-05, 80 m, 40 m and 20 m at 2300 Hz, two sessions with
+   both sides): clean slots; a path 6 dB weaker one way, whose weak direction delivered less than ITU
+   Moderate at its readings under noise bursts at KG9NI; two empty sessions of 265 s after calls
+   stopped during the acceptance; calls the scan did not meet because they stopped before 54 s;
+   linbpq moving the radio mid-call; setup identifiers sent on another band; a DISC's
+   acknowledgement the daemon does not count; and capture jitter padded with silence.
 
 ## Reproduction
 

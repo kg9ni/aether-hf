@@ -120,6 +120,8 @@ def config_doc(c: GrantConfig) -> dict[str, Any]:
         "family_readings": c.family_readings,
         "link_timeout_s": bits(c.link_timeout_s),
         "link_timeout_exchanges": bits(c.link_timeout_exchanges),
+        "unheard_caller_s": bits(c.unheard_caller_s),
+        "unheard_caller_exchanges": bits(c.unheard_caller_exchanges),
         "initial_mode": c.initial_mode,
         "max_mode": c.max_mode,
         "ceiling": c.ceiling,
@@ -196,6 +198,8 @@ def digest(e: GrantedEngine) -> dict[str, Any]:
         "current_mode": e.current_mode,
         "tx_pending": e.tx_pending_bytes,
         "tx_undelivered": e.tx_undelivered_bytes,
+        # what the last session ended without delivering (ADR-0135 §7)
+        "ended_undelivered": e.ended_undelivered,
         # the session's rate and how long the queue would take at it (ADR-0134 §6, ADR-0135)
         "session_rate": bits(e.session_rate),
         "queue_finish_s": bits(e.queue_finish_s),
@@ -1584,6 +1588,48 @@ def hand_overs() -> list[Recorder]:
     return [ra, rb]
 
 
+def caller_stops() -> list[Recorder]:
+    """A caller that stops as its call is answered, and one whose first transmission the called
+    station reads none of (ADR-0146): the first called station leaves one exchange after the last
+    try it heard, the second stays for the caller's next transmission and the message arrives."""
+    a, b, ra, rb = _pair(NARROW)
+    sims: list[TwoStationSim] = []
+    lose_from: list[float] = []
+
+    def unheard(rx: int, container: Container, t0: float) -> bool:
+        # the called station misses the caller's first transmission after the second acceptance
+        if rx != 1 or not lose_from:
+            return False
+        sim = sims[0]
+        accepted = [tx for tx in sim.radiated(1) if tx[0] >= lose_from[0]]
+        if not accepted:
+            return False
+        after = [tx for tx in sim.radiated(0) if tx[0] > accepted[0][1]]
+        return not after or after[0][0] - 1e-6 <= t0 <= after[0][1]
+
+    sim = TwoStationSim(a, b, snr_db=-12.0, seed=61, unheard=unheard)
+    sims.append(sim)
+    a.connect("KK4XYZ")
+    t = sim.t
+    while b.state is not State.CONNECTED and t < 200.0:
+        t += 0.1
+        sim.run(until=t)
+    a.abort()
+    _until_idle(sim, a, b, limit=sim.t + 400.0)
+    # the caller has been idle since its abort, its clock where it stopped: brought to now
+    a.tick(sim.t)
+    lose_from.append(sim.t)
+    a.send(b"y" * 4000)
+    a.connect("KK4XYZ")
+    t = sim.t
+    while b.stats.bytes_delivered == 0 and t < sim.t + 300.0:
+        t += 0.1
+        sim.run(until=t)
+    a.disconnect()
+    _until_idle(sim, a, b, limit=sim.t + 400.0)
+    return [ra, rb]
+
+
 SESSIONS: dict[str, Callable[[], list[Recorder]]] = {
     "clean-wide": clean_wide,
     "weak-narrow": weak_narrow,
@@ -1640,6 +1686,9 @@ SESSIONS: dict[str, Callable[[], list[Recorder]]] = {
     "hand-overs": hand_overs,
     # a call's own try count (ADR-0126 §12); last, for the same reason
     "call-tries-asked": call_tries_asked,
+    # a called station whose caller it has not heard since its acceptance (ADR-0146); last, for
+    # the same reason
+    "caller-stops": caller_stops,
 }
 
 

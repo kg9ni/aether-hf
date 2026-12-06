@@ -438,6 +438,27 @@ const CHECKS = [
     })()`,
   },
   {
+    scene: "radio moved during a call",
+    define: {timeline: "idle", dialMoved: {from_hz: 3590000, to_hz: 7101300, during: "call", remote: "KK4ODA-1", at_ms: 1764950017000}},
+    what: "the radio moved by another program during a call: the banner says from where to where, and its × keeps it away for that move",
+    page: `(async () => {
+      const out = [], $ = (id) => document.getElementById(id);
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const banner = $("dial-moved-banner"), x = $("btn-dial-moved-dismiss");
+      if (banner.hidden) out.push("the moved-radio banner is hidden");
+      const text = $("dial-moved-banner-text").textContent;
+      if (!text.includes("moved from 3.5900 MHz to 7.1013 MHz during the call with KK4ODA-1"))
+        out.push("the moved-radio banner reads '" + text + "'");
+      if (!banner.title || !x.title || x.getAttribute("aria-label") !== "Dismiss")
+        out.push("the banner or its × has no tooltip or name");
+      x.click();
+      await sleep(6000);
+      if (!banner.hidden) out.push("the moved-radio banner came back after its × for the same move");
+      if (!$("fault-banner").hidden) out.push("a fault is shown for a moved radio");
+      return out;
+    })()`,
+  },
+  {
     scene: "radio stuck in transmit",
     define: {timeline: "idle", radioStuck: "the radio still says it is transmitting after 3 releases (RX;): the release goes again every 2 s until it receives. RF in the CAT cable, a PTT line or VOX can hold a radio in transmit"},
     what: "a radio still transmitting after its release: said first in the fault banner, with no ×",
@@ -466,6 +487,22 @@ const CHECKS = [
       if (banner.hidden) out.push("the session banner is hidden");
       const text = $("session-banner-text").textContent;
       const wanted = "Identifying as N1CALL once the external program answers calls again (9 min at most), after answering a probe that no call followed.";
+      if (text !== wanted) out.push("the banner reads '" + text + "'");
+      return out;
+    })()`,
+  },
+  {
+    // ADR-0055 §6: KG9NI's identifier was owed on 3.590 MHz while a program had the radio on
+    // 40 m (2026-12-05, report 24 §7); the stand-in's radio is on 7.101 MHz
+    scene: "identifier on the call's dial",
+    define: {timeline: "idle",
+      setupIdentifier: {as: "N1CALL", in_s: 15, after: "call", waiting: false, held_by: null,
+                        latest_in_s: null, dial_hz: 3590000}},
+    what: "an identifier owed on another dial: the banner names the dial it goes on",
+    page: `(() => {
+      const out = [], $ = (id) => document.getElementById(id);
+      const text = $("session-banner-text").textContent;
+      const wanted = "Identifying as N1CALL on 3.5900 MHz in 15 s, after a call nobody answered.";
       if (text !== wanted) out.push("the banner reads '" + text + "'");
       return out;
     })()`,

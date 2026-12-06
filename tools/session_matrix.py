@@ -1443,6 +1443,20 @@ def step(run: Run, text: str) -> bool:
     if word == "wait_idle":
         # both stations back to idle by themselves — the link timeout, after an outage
         return run.wait("back to idle", lambda: all_idle(run), float(arg))
+    if word == "until":
+        # ``until b connected 60``: until that station's state is that, within S s of air — a
+        # call answered, to stop the caller while the acceptance is on the air (report 24 §4);
+        # the time it took is in `transfers` (a step's entry there seeds later messages' bytes,
+        # so the older steps add none)
+        who, state, within = arg.split()
+        st = run.stations[who]
+        began = run.air_s()
+        ok = run.wait(f"{who} {state}", lambda: st.status()["state"] == state, float(within))
+        took = run.air_s() - began
+        run.transfers.append(
+            f"until {who} {state} {took:.1f} s" if ok else f"until {who} {state} not seen"
+        )
+        return ok
     if word == "abort":
         # ``abort b``: the called station drops the session; it answers the caller's next
         # header with a DISC, and the caller closes the session (ADR-0052, ADR-0075)

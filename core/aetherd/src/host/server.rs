@@ -839,7 +839,7 @@ fn serve_commands(
     // is coming in on. It becomes the call's PENDING if the call is taken; if not, the program
     // hears CANCELPENDING and scans on.
     let mut arrival_pending = false;
-    // A PENDING said for a control-API radio lease (ADR-0146): holds across LISTEN OFF, unlike
+    // A PENDING said for a control-API radio lease (ADR-0147): holds across LISTEN OFF, unlike
     // arrival_pending. Cleared only on radio.release or the holding connection dropping.
     let mut lease_pending = false;
 
@@ -990,7 +990,7 @@ fn serve_commands(
                 if was_listening && !host.listening && arrival_pending {
                     arrival_pending = false;
                     if pending_connected.is_none() && connected_to.is_none() {
-                        // a radio lease's PENDING stays (ADR-0146): LISTEN OFF must not restart
+                        // a radio lease's PENDING stays (ADR-0147): LISTEN OFF must not restart
                         // linbpq's scan while RadioPost still holds the dial
                         if !lease_pending {
                             if trace {
@@ -1285,7 +1285,7 @@ fn serve_commands(
                     }
                 }
                 // A control-API radio lease: PENDING while held, CANCELPENDING on release
-                // (ADR-0146). LISTEN OFF does not clear it — see above. No need for the
+                // (ADR-0147). LISTEN OFF does not clear it — see above. No need for the
                 // program to be listening: linbpq parks its scan on PENDING mid-LISTEN-OFF too.
                 "radio_hold" => {
                     let on = event.data["on"].as_bool().unwrap_or(false);
@@ -2616,7 +2616,7 @@ mod tests {
 
     #[test]
     fn a_radio_lease_says_pending_and_cancelpending_even_across_listen_off() {
-        // ADR-0146: RadioPost's radio.hold parks linbpq's scan with PENDING; LISTEN OFF must
+        // ADR-0147: RadioPost's radio.hold parks linbpq's scan with PENDING; LISTEN OFF must
         // not restart the scan; release says CANCELPENDING.
         let (modem, server) = Modem::start(|_, _| json!({}));
         let mut client = Client::connect(&server);
@@ -2640,7 +2640,7 @@ mod tests {
 
     #[test]
     fn a_radio_lease_keeps_pending_when_an_arriving_frame_comes_to_nothing() {
-        // ADR-0146: CANCELPENDING for a false arrival must not clear a lease that still holds
+        // ADR-0147: CANCELPENDING for a false arrival must not clear a lease that still holds
         let (modem, server) = Modem::start(|_, _| json!({}));
         let mut client = Client::connect(&server);
         client.send("MYCALL W4ODA");

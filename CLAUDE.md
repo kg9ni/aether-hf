@@ -3968,6 +3968,29 @@ Setup choice, Aether only (RadioPost unchanged). The author's FTDX10 on beta.189
 works. Not tried on a radio: the mobile's TS-480 (Kenwood `MD;`), an Icom's `06` without a filter
 byte, the TS-890S/990S `OM`, Elecraft; a station keyed by RTS or VOX cannot be read.
 
+**KG9NI's RadioPost calls of 2026-12-05 (report 24, `24-radiopost-kg9ni-beta190.md`; the author's
+"go ahead with 1, 2, 3 and 4").** Four fixes. *The DISC's acknowledgement* (ADR-0135 §7): the engine
+keeps what was undelivered when a session ended (`ended_undelivered`, model first, the granted
+vectors' digests), and the daemon resolves the waiting sends against it before `session_ended`
+(a reply the master's DISC acknowledged had been reported lost). *The moved radio*
+(`station/dial_watch.rs`): a dial reading that changes during a call, probe or session is said
+once a contact (`dial` log line, `status.dial_moved`, the panel's **Radio moved** banner); the
+rules check reads the dial before each key whose reading is over 2 s old, so the move is seen
+before the next. *The setup identifier's dial* (ADR-0055 §6, `station/identifier_dial.rs`): each
+setup transmission's dial is kept (four at most); the identifier goes once on each, the station
+tuning there as it starts (`identifier_to_its_dial`, from `start_pending`: queued transmissions
+also start from the playback path, between passes) and back after the last; a `frequency.set` to
+its dial is not refused for it (`dial_movable_to`). *The empty session* (ADR-0146, model first):
+a called station that has decoded nothing of its caller but the call leaves one exchange after
+the last try it heard (`unheard_caller_exchanges`, `unheard_caller_s` 45 at least), not four; 45 s
+alone cut live weak floor sessions (the caller's second transmission comes 40.3 s after the
+acceptance). Harness: `until WHO STATE S` (time in `transfers`; a step's entry there seeds later
+messages' bytes, so older steps add none), scenario `80m-caller-stops-during-acceptance-2300`
+(idle 66 s, was 264 s). **`TwoStationSim.run` stops at its last event**: step a model test with a
+clock of its own (`_step_until` in `test_granted.py`), and tick an engine idle since long before
+(`a.tick(sim.t)`) before it calls, or its call is stamped in the past. The harness runs under
+`uv run` (the channel server needs scipy).
+
 **Commands for the author run in Windows PowerShell 5.1**, which refuses `&&` and `||`: give
 one command per block (or join them with `;` only where a failure need not stop the next), and
 tag a release by its commit hash when master has moved past it.

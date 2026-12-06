@@ -572,7 +572,7 @@ impl<P: Ptt> Station<P> {
     /// either log to say how (2026-11-12).
     pub fn connection_closed_because(&mut self, connection: ConnectionId, why: Option<&str>) {
         // its scan ends whether or not it held callsigns (ADR-0129 rule 10), and so does the
-        // bandwidth it asked for; a radio lease it held goes too (ADR-0146)
+        // bandwidth it asked for; a radio lease it held goes too (ADR-0147)
         self.scan_connection_closed(connection);
         self.bandwidth_connection_closed(connection);
         self.radio_hold_connection_closed(connection);

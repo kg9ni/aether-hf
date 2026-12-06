@@ -1150,7 +1150,7 @@ impl<P: Ptt> Station<P> {
     }
 
     /// A new receiver from here on: what the old one held, and anything it was settling, goes.
-    fn restart_receiver(&mut self) {
+    pub(super) fn restart_receiver(&mut self) {
         self.air.restart_front_end();
         self.air.lose_captured(0);
     }
@@ -2465,5 +2465,217 @@ mod tests {
             .expect("queued");
         running_until(&mut station, 1.0, |s| queued(s) == 0);
         assert_eq!(rig.lock().expect("rig").dial, here);
+    }
+
+    #[test]
+    fn a_radio_moved_during_a_call_is_said_once() {
+        // KG9NI's linbpq moved the radio 3.5 s into a call's first try, by FLRig, and the call's
+        // tries went out on three other channels with no word of it (2026-12-05, report 24 §6)
+        use crate::station::tests::run_alone;
+        let (mut station, rig) = scanning_station();
+        rig.lock().expect("rig").dial = 3_590_000;
+        run_alone(&mut station, 2.0, |_| false);
+        assert_eq!(
+            station.frequency.value,
+            Some(3_590_000),
+            "the dial read while idle"
+        );
+        assert!(station.dial_moved_status().is_null());
+        station.connect("KK4XYZ").expect("idle");
+        run_alone(&mut station, 20.0, |s| {
+            s.released_at.is_finite() && !s.transmitting
+        });
+        assert!(station.released_at.is_finite(), "the first try went out");
+        rig.lock().expect("rig").dial = 7_101_300;
+        let _ = station.take_events();
+        // read by the rules check before the second try keys
+        run_alone(&mut station, 30.0, |s| !s.dial_moved_status().is_null());
+        let moved = station.dial_moved_status();
+        assert_eq!(moved["from_hz"], 3_590_000, "{moved}");
+        assert_eq!(moved["to_hz"], 7_101_300, "{moved}");
+        assert_eq!(moved["during"], "call", "{moved}");
+        assert_eq!(moved["remote"], "KK4XYZ", "{moved}");
+        let said = |events: &[String]| {
+            events
+                .iter()
+                .filter(|e| e.starts_with("dial:the radio was moved"))
+                .count()
+        };
+        let events = station.take_events();
+        assert_eq!(said(&events), 1, "{events:?}");
+        assert!(
+            events.iter().any(|e| e.contains(
+                "from 3.5900 MHz to 7.1013 MHz during the call with KK4XYZ, by another program or \
+                 at the radio"
+            )),
+            "{events:?}"
+        );
+        // said once a contact: a second move is not said again
+        rig.lock().expect("rig").dial = 3_586_000;
+        run_alone(&mut station, 200.0, |s| s.state() == State::Idle);
+        assert_eq!(station.state(), State::Idle, "the call ended");
+        assert_eq!(said(&station.take_events()), 0, "said again");
+        assert_eq!(
+            station.dial_moved_status()["to_hz"],
+            7_101_300,
+            "kept after the call"
+        );
+        // nothing is read for it while idle, and a new contact clears it
+        station.connect("KK4XYZ").expect("idle");
+        run_alone(&mut station, 1.0, |_| false);
+        assert!(
+            station.dial_moved_status().is_null(),
+            "cleared by the next call"
+        );
+    }
+
+    /// A call to nobody on `dial`, its tries ended: the identifier is owed (ADR-0055 §4). With
+    /// `moved_to`, the radio is moved there after the first try, as linbpq's scan moved KG9NI's.
+    fn unanswered_call(
+        station: &mut Station<ScanRadio>,
+        rig: &Arc<Mutex<Rig>>,
+        dial: u64,
+        moved_to: Option<u64>,
+    ) {
+        use crate::station::tests::run_alone;
+        rig.lock().expect("rig").dial = dial;
+        run_alone(station, 2.0, |_| false);
+        station.connect("KK4XYZ").expect("idle");
+        if let Some(to) = moved_to {
+            run_alone(station, 20.0, |s| {
+                s.released_at.is_finite() && !s.transmitting
+            });
+            rig.lock().expect("rig").dial = to;
+        }
+        run_alone(station, 200.0, |s| s.state() == State::Idle);
+        assert_eq!(station.state(), State::Idle, "the call ended unanswered");
+        assert!(
+            station.identifier.setup_at.is_some(),
+            "an identifier is owed"
+        );
+    }
+
+    #[test]
+    fn a_setup_identifier_goes_on_each_dial_its_call_went_on() {
+        // KG9NI's call on 3.590 MHz went on 7.1013 after linbpq moved the radio, and its
+        // identifier went out on 14.107, where a program had tuned the radio since (2026-12-05,
+        // report 24 §7)
+        use crate::station::tests::run_alone;
+        let (mut station, rig) = scanning_station();
+        unanswered_call(&mut station, &rig, 3_590_000, Some(7_101_300));
+        assert_eq!(
+            station.identifier.dials.setup,
+            [3_590_000, 7_101_300],
+            "the dials the tries went on"
+        );
+        rig.lock().expect("rig").dial = 14_107_000;
+        rig.lock().expect("rig").set.clear();
+        let _ = station.take_events();
+        let watched = Arc::clone(&rig);
+        let mut keyed_on = Vec::new();
+        let mut was_keyed = false;
+        run_alone(&mut station, 120.0, |s| {
+            if s.transmitting && !was_keyed {
+                keyed_on.push(watched.lock().expect("rig").dial);
+            }
+            was_keyed = s.transmitting;
+            s.stats.cw_ids >= 2 && watched.lock().expect("rig").dial == 14_107_000
+        });
+        assert_eq!(
+            keyed_on,
+            [3_590_000, 7_101_300],
+            "each identifier on its dial"
+        );
+        assert_eq!(
+            rig.lock().expect("rig").set,
+            [3_590_000, 7_101_300, 14_107_000],
+            "tuned there, then back"
+        );
+        let events = station.take_events();
+        for line in [
+            "identifier:the radio tuned to 3.5900 MHz, where the call went, for the identifier; \
+             back to 14.1070 MHz after",
+            "identifier:the radio tuned to 7.1013 MHz, where the call went, for the identifier; \
+             back to 14.1070 MHz after",
+            "identifier:the radio back on 14.1070 MHz after the identifier",
+        ] {
+            assert!(events.iter().any(|e| e == line), "{line} in {events:?}");
+        }
+    }
+
+    #[test]
+    fn a_tune_to_the_identifiers_dial_is_not_refused_for_it() {
+        // a program's tune back to the call's dial was refused: "the Morse identifier is waiting
+        // to go out on this frequency", meaning the band it had been moved to (report 24 §7)
+        use crate::station::tests::run_alone;
+        let (mut station, rig) = scanning_station();
+        unanswered_call(&mut station, &rig, 3_590_000, None);
+        // another program keys the radio on 20 m: the identifier waits to be tuned
+        {
+            let mut radio = rig.lock().expect("rig");
+            radio.dial = 14_107_000;
+            radio.keyed = true;
+        }
+        run_alone(&mut station, 60.0, |s| s.identifier.dials.waiting_to_tune);
+        assert!(station.identifier.dials.waiting_to_tune, "waits to tune");
+        assert_eq!(
+            station.setup_identifier_status()["dial_hz"],
+            3_590_000,
+            "the status names its dial"
+        );
+        let refused = station
+            .tune_to(7_101_300)
+            .expect_err("another dial is refused");
+        assert!(refused.contains("the identifier"), "{refused}");
+        station.tune_to(3_590_000).expect("its own dial");
+        rig.lock().expect("rig").keyed = false;
+        rig.lock().expect("rig").set.clear();
+        let ids = station.stats.cw_ids;
+        let watched = Arc::clone(&rig);
+        let mut keyed_on = None;
+        run_alone(&mut station, 60.0, |s| {
+            if s.transmitting && keyed_on.is_none() {
+                keyed_on = Some(watched.lock().expect("rig").dial);
+            }
+            s.stats.cw_ids > ids && !s.transmitting && s.playback.is_empty()
+        });
+        assert_eq!(keyed_on, Some(3_590_000));
+        assert!(
+            rig.lock().expect("rig").set.is_empty(),
+            "the program put it there: nothing to tune, nothing to put back"
+        );
+    }
+
+    #[test]
+    fn an_identifier_the_radio_cannot_be_tuned_for_says_where_it_goes() {
+        use crate::station::tests::run_alone;
+        let (mut station, rig) = scanning_station();
+        unanswered_call(&mut station, &rig, 3_590_000, None);
+        {
+            let mut radio = rig.lock().expect("rig");
+            radio.dial = 14_107_000;
+            radio.refuses.push(3_590_000);
+        }
+        let _ = station.take_events();
+        let ids = station.stats.cw_ids;
+        let watched = Arc::clone(&rig);
+        let mut keyed_on = None;
+        run_alone(&mut station, 60.0, |s| {
+            if s.transmitting && keyed_on.is_none() {
+                keyed_on = Some(watched.lock().expect("rig").dial);
+            }
+            s.stats.cw_ids > ids && !s.transmitting && s.playback.is_empty()
+        });
+        assert_eq!(keyed_on, Some(14_107_000), "where the radio is");
+        let events = station.take_events();
+        let said: Vec<_> = events
+            .iter()
+            .filter(|e| e.starts_with("identifier:goes out on 14.1070 MHz, where the radio is"))
+            .collect();
+        assert_eq!(said.len(), 1, "{events:?}");
+        assert!(
+            said[0].contains("the call went out on 3.5900 MHz, and the radio would not tune there"),
+            "{said:?}"
+        );
     }
 }

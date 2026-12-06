@@ -151,6 +151,11 @@
         <span id="power-banner-text" title="The radio's power setting, and Setup's">The radio is set to more power than Setup step 1 gives.</span>
         <button type="button" class="banner-x" id="btn-power-dismiss" aria-label="Dismiss" title="Dismiss: hide this warning until the radio's power setting or Setup's changes">×</button>
       </div>
+      <!-- the radio moved by another program or at the radio during the last call, probe or session (report 24 §6) -->
+      <div class="note warn unsaved-banner" id="dial-moved-banner" title="Aether never moves the radio during a call, a probe or a session, so a dial reading that changed then is another program's move (a scanning linbpq or Trimode beside it, a program tuning through FLRig or rigctld) or the knob's. What Aether sent after the move went out on the new dial, where the other station may not be listening" role="alert" hidden>
+        <span id="dial-moved-banner-text" title="The dial before and after the move, and the contact it moved during">The radio was moved during the last contact.</span>
+        <button type="button" class="banner-x" id="btn-dial-moved-dismiss" aria-label="Dismiss" title="Dismiss: hide this warning until the radio is moved during another contact">×</button>
+      </div>
       <!-- VarAC in one step: offered when VarAC is found, and again when a new version changes what it needs;
            an offer, so Full only: the small views keep their room for what needs acting on now -->
       <div class="note unsaved-banner" id="varac-banner" title="VarAC is on this computer: Aether can add a VarAC profile that runs on Aether, and an Aether profile for VarAC. Setup step 5 does the same" role="status" hidden>
