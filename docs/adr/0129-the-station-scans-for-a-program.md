@@ -801,3 +801,34 @@ unanswered while answering its questions. Each part was taken out in turn and a 
 the silence not found, the way back not taken, the background answers not counted. The panel's
 row is `panel_check.mjs`'s *scan waiting for the radio*. No harness scenario: the channel
 server's radio always answers.
+
+## 20. Amended: rigctld is given 1.5 s to answer a move (2026-12-06)
+
+**What happened.** From 22:35:36 UTC on 2026-12-06 KK4ODA-1 scanned 7.101, 3.590 and 14.107 MHz for
+RadioPost Gateway, keyed and tuned through rigctld at 127.0.0.1:4532 (an FTDX10 behind it). All
+147 moves of the next 13 minutes missed: the station waited 500 ms for rigctld's `RPRT` to `F`
+(`keying: read: … (os error 10060)`), and the dial read about 0.2 s later showed the radio on the
+new dial each time (`the move went through after all`). The same station keyed by Yaesu CAT on
+COM6 earlier that day missed none of 8. Each miss restarted the receiver half a second after the
+radio had moved and stalled the run loop (the bundle's `loop.stalls` 147). The busy detector read
+a floor of -95.8 dBFS or -inf at 97 of the 147 moves, against 1 of 8 on CAT. K4MFC's call at
+22:47:21.8 began 0.13 s after the radio reached 3.590 MHz: its OFDM part fell in that deafness, and
+only its tone part was decoded. How long rigctld takes to answer `F` was not measured; the dial
+reading bounds it at under about 0.7 s on that station.
+
+**What changes** (`ptt.rs`; the author's "give rigctld's frequency change a longer wait",
+2026-12-06): rigctld's `F` waits up to `RIGCTLD_TUNE_WAIT`, 1.5 s, under the keying thread's 2.5 s
+bound for a tune. Its other commands keep the 500 ms the station opens it with, a key and a
+release among them, on the same connection: the longer wait is put back after the answer.
+
+**What it costs:** a move rigctld answers late now holds the run loop until the answer, up to
+1.5 s where it gave up at 0.5 s; it held the loop 0.5 s at every move before. A radio that answers
+nothing costs §19's two moves 1.5 s each, not 0.5 s, before the scan waits for it.
+
+**What it removes:** the miss, the receiver's late restart, and the log lines of a move that a
+rigctld slower than 500 ms took. No wire change, no configuration key.
+
+**How it is tested:** `rigctld_is_given_longer_to_answer_a_change_of_frequency` (a stand-in
+rigctld that answers every command after 0.9 s: the move is taken, and a key on the same
+connection after it is still given up on before 0.8 s). It fails with `F` given the old wait, and
+with the longer wait left in place after the answer.

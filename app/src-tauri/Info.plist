@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Merged by Tauri into the macOS app's own Info.plist. macOS counts every sound card as a
+  microphone, the radio's USB interface too, and refuses audio input to an app whose Info.plist
+  gives no reason for it. aetherd, which hears the radio through Core Audio, runs inside this
+  app, so the reason is the app's. macOS shows it when it asks the operator to allow the input.
+-->
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Aether HF listens to your radio through its sound card, which macOS counts as a microphone.</string>
+</dict>
+</plist>

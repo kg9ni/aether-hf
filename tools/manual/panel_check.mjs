@@ -96,8 +96,34 @@ const FROM_PRESET = `(async () => {
   return out;
 })()`;
 
+/// Debug mode's window when the modem goes (Barry's first start on a Mac, 2026-12-07: the
+/// daemon answered once, went, and the window held every tab, its buttons answering only
+/// "not connected to the modem"): it closes, no modal window is left over the panel, and it
+/// asks again once the modem is back. The panel tries again 0.5, 1 and 2 s apart, so 5 s.
+const DEBUG_LOST = `(async () => {
+  const out = [], $ = (id) => document.getElementById(id);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const dialog = $("debug-dialog");
+  if (!dialog.open) return ["the debug window is not open before the modem goes"];
+  window.__screens.modemGone();
+  await sleep(500);
+  if (dialog.open) out.push("the debug window stays open with the modem gone");
+  if (document.querySelector("dialog:modal")) out.push("a modal window is left over the panel");
+  if ($("strip-state").textContent.trim() !== "Not connected")
+    out.push("the header reads '" + $("strip-state").textContent.trim() + "', not Not connected");
+  window.__screens.modemBack();
+  await sleep(5000);
+  if (!dialog.open) out.push("the debug window does not ask again once the modem is back");
+  return out;
+})()`;
+
 /// Problems found by an expression run in the page: each returns a list of sentences.
 const CHECKS = [
+  {
+    scene: "debug-mode",
+    what: "debug mode's window lets go of the panel when the modem goes, and asks again when it is back",
+    page: DEBUG_LOST,
+  },
   {
     scene: "setup",
     what: "a new profile from a preset: the form, the name it offers, and what OK asks the modem",

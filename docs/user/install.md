@@ -152,10 +152,21 @@ or an AppImage, `aether-hf_<version>_amd64.AppImage`, which runs from wherever y
 `aether-hf_<version>_aarch64.dmg` runs on Apple Silicon (any Mac from 2020 on, macOS 11 or
 later). Open it and drag *Aether HF* into *Applications*.
 
-**It is not signed.** Signing and notarizing a Mac application needs an Apple Developer
-account, which this project does not have yet, so macOS will refuse the first launch
-("cannot be opened because the developer cannot be verified", or on newer systems
-"is damaged"). Clear the download flag once, in Terminal:
+**It is not signed by Apple.** Signing and notarizing a Mac application needs an Apple
+Developer account, which this project does not have yet. The app carries an ad-hoc signature, so
+the first time you open it macOS says Apple could not verify it. Close that message, open *System
+Settings*, *Privacy & Security*, and click *Open Anyway* on Aether HF's line under *Security*.
+Click *Open Anyway* again when macOS asks, and give your Mac's password. After that it opens
+normally.
+
+The first time Aether opens the radio's sound card, macOS asks whether Aether HF may use the
+microphone: click *Allow*. macOS counts every sound card as a microphone, and without it Aether
+hears nothing. If you refused, turn *Aether HF* on in *System Settings*, *Privacy & Security*,
+*Microphone*, then quit Aether and open it again.
+
+Aether HF 0.2.0-beta.193 and earlier, and the nightly builds of 2026-12-06 and earlier, carried
+no signature at all. macOS says they are damaged and should be moved to the Trash, and *Privacy &
+Security* offers no *Open Anyway*. Clear the download flag once, in Terminal:
 
 ```bash
 xattr -dr com.apple.quarantine "/Applications/Aether HF.app"

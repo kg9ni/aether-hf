@@ -466,12 +466,22 @@ merging only, head branches deleted on merge, Discussions on, a ruleset on `mast
 deletion or force-push, pull requests with the eight CI jobs green; repository admins
 bypass, which is what keeps direct pushes working), the Sponsor button
 (`hasSponsorshipsEnabled` had to be switched on — `FUNDING.yml` alone shows nothing) with
-the author's PayPal.Me link. **macOS:** the release matrix builds an unsigned Apple Silicon
+the author's PayPal.Me link. **macOS:** the release matrix builds an Apple Silicon
 `dmg` and the updater bundle (`bundles: app,dmg` — `dmg` alone produces no `.app.tar.gz`),
 renamed in the collect step to the versioned name the manifest keys `darwin-aarch64` on,
 plus the daemon for the same target; CI's core and app jobs run on macOS. Untested on a
-Mac with a radio; signing and notarization wait for an Apple Developer account
-(`docs/user/install.md` has the `xattr` step). The sim's pacing test now measures the
+Mac with a radio; signing and notarization wait for an Apple Developer account. Since
+2026-12-06 the app is ad-hoc signed (`tauri.conf.json`'s `bundle.macOS.signingIdentity`
+`"-"`), so macOS offers *Open Anyway* in Privacy & Security; with no signature at all
+(0.2.0-beta.193 and earlier) Gatekeeper on Apple Silicon called it damaged, found by a
+RadioPost tester. `hardenedRuntime` is `false`: Tauri adds `--options runtime` to every
+program it signs, which would block `aetherd`'s Core Audio input without the
+`com.apple.security.device.audio-input` entitlement, and only notarization needs it
+(`docs/user/install.md` has *Open Anyway*, and the `xattr` step for older builds).
+`app/src-tauri/Info.plist`, which Tauri merges into the app's, gives
+`NSMicrophoneUsageDescription`: macOS counts every sound card as a microphone and refuses audio
+input to an app that gives no reason, and `aetherd` runs inside the app, so the reason is the
+app's. The sim's pacing test now measures the
 clock instead of trusting its sleeps: a loaded three-core mac runner stretched 350 ms of
 sleeps past a second.
 
@@ -2838,7 +2848,8 @@ untold, and the harness's Trimode caught it on a Windows CI runner; `Acceptance`
 whatever the program heard). The closing identifier of a call that came to nothing stays untold. The ADR-0051/0100 holds still apply on top (`held_for_listen` says `PENDING`
 again). The log also says when a program opens or closes a data connection (`data port:
 connection n …`, `DataEnd`), to see whether Trimode closes its data port after `FQ`. The harness's
-host stand-ins fault a `CONNECTED` after a `PENDING` with no `PTT ON` between; note that its
+host stand-ins fault a `CONNECTED` after a `PENDING` with no `PTT ON` between (a keying told
+under a `PENDING` that `CANCELPENDING` withdrew counts for the call told again, §6); note that its
 `PENDING_SETTLE` and the key wait are wall-clock while the harness runs 2–5× faster than the
 air, so a held `CONNECTED` shows there 4–8 air-seconds after the `PENDING`. Owed: a gateway
 session with `[host] trace = true`; the bench's test C passed (next paragraph).
@@ -3309,6 +3320,8 @@ not a dial: every dial's count goes back to 0, the scan keeps its dials, asks fo
 would hold the run loop up to `TUNE_BOUND`), says it once, and goes on at the first answer
 (`radio_back`, `end_silence`); no visit line for the wait; `status.scan.radio_silent_since_ms`,
 `held` *the radio answers nothing (…)*, the panel's *radio not answering* in amber.
+**§20 (2026-12-06, 147 of 147 moves through rigctld missed their `RPRT` within 500 ms while the radio
+took every one):** rigctld's `F` waits `RIGCTLD_TUNE_WAIT` (1.5 s); its other commands keep 500 ms.
 
 **VarAC's beacons work through Aether (2026-11-17; the organisers of VarAC Wednesday asked).**
 No change to Aether. VarAC 15.0.18's *Send beacons* is `CQFRAME <call>-9 500` on the command

@@ -255,9 +255,13 @@ jobs:
           - os: ubuntu-22.04
             triple: x86_64-unknown-linux-gnu
             bundles: deb,appimage
-          # Unsigned: without an Apple Developer certificate the dmg is a right-click-to-open
-          # build for testers (docs/user/install.md says how), and the updater entry it
-          # produces is unverified. Signing and notarization wait for the certificate.
+          # Ad-hoc signed (tauri.conf.json's bundle.macOS.signingIdentity "-"): without an Apple
+          # Developer certificate the app is opened the first time from Privacy & Security, Open
+          # Anyway (docs/user/install.md says how), and the updater entry it produces is
+          # unverified. With no signature at all (0.2.0-beta.193 and earlier), Gatekeeper on
+          # Apple Silicon called the app damaged and offered no way to open it. The hardened
+          # runtime is off: it would block aetherd's Core Audio input without an entitlement,
+          # and only notarization needs it. Signing and notarization wait for the certificate.
           # `app` is the target the updater bundle (`.app.tar.gz` + `.sig`) comes from;
           # `dmg` alone builds the app but produces none
           - os: macos-latest

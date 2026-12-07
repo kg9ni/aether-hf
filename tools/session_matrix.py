@@ -478,6 +478,9 @@ class Host:
         self.pending_wall: float | None = None
         # told PTT ON since the PENDING: the acceptance's keying comes before CONNECTED
         self.keyed_since_pending = False
+        # told PTT ON after a PENDING that CANCELPENDING then withdrew: the acceptance of the call
+        # the adapter tells again once the program listens (ADR-0100 §4)
+        self.keyed_before_cancel = False
         # and when it was last told PTT ON: a program that keys the radio (`ptt = "host"`) may
         # hear the acceptance's keying just before the PENDING (host-interfaces.md §2.2), and
         # Trimode judges a link hung only after minutes without one
@@ -596,11 +599,18 @@ class Host:
                     elif self.pending_at is None:
                         self.pending_at = self.run.air_s()
                         self.pending_wall = time.monotonic()
-                        self.keyed_since_pending = False
+                        # A call told again after CANCELPENDING keyed its acceptance under the
+                        # PENDING withdrawn, and the adapter tells that keying once: it counts
+                        # here, whether the key is still up or not (18 false faults on the
+                        # weekly's gateway day of 2026-12-06, 4 in the nightly's soak since 12-01).
+                        self.keyed_since_pending = self.keyed_before_cancel
+                        self.keyed_before_cancel = False
                 elif line == "PTT ON":
                     self.keyed_since_pending = True
                     self.last_ptt_on = self.run.air_s()
                 elif line == "CANCELPENDING":
+                    withdrawn = self.pending_at is not None
+                    self.keyed_before_cancel = withdrawn and self.keyed_since_pending
                     self.pending_at = None
                     self.pending_wall = None
                     if self.held_deaf:

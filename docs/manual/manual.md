@@ -5,9 +5,9 @@
 | | |
 |---|---|
 | **Status** | Current |
-| **Version** | 1.45.0 |
-| **Updated** | 2026-12-06 |
-| **Describes** | Aether HF 0.2.0-beta.193 |
+| **Version** | 1.46.1 |
+| **Updated** | 2026-12-07 |
+| **Describes** | Aether HF 0.2.0-beta.195 |
 | **Licence** | CC BY 4.0 |
 
 This manual shows you how to set up Aether, make contacts with it, and use it with Winlink
@@ -219,9 +219,27 @@ window ([the gateway kit](../user/gateway-kit.md)).
    - Linux: the `.deb` file (Debian, Ubuntu) or the `.AppImage` file (any other).
 3. Run it. The installers are not code-signed yet, so your computer asks once:
    - Windows: SmartScreen says it protected your PC. Click **More info**, then **Run anyway**.
-   - macOS: open Terminal and type
-     `xattr -dr com.apple.quarantine "/Applications/Aether HF.app"`, then open it normally.
+   - macOS: drag **Aether HF** to **Applications** and open it there. macOS says Apple could not
+     verify it. Close that message, open **System Settings**, **Privacy & Security**, and click
+     **Open Anyway** on Aether HF's line under **Security**. Click **Open Anyway** again when
+     macOS asks, and give your Mac's password.
 4. Open **Aether HF**. The first time, it opens on **Setup** ([next chapter](#5-your-first-contact-in-brief)).
+
+On macOS, the first time Aether opens the radio's sound card, macOS asks whether Aether HF may
+use the microphone. Click **Allow**: macOS counts every sound card as a microphone, and without
+it Aether hears nothing from the radio. If you clicked **Don't Allow**, turn **Aether HF** on in
+**System Settings**, **Privacy & Security**, **Microphone**, then quit Aether and open it again.
+
+On macOS, Aether HF 0.2.0-beta.193 and earlier, and the nightly builds of 2026-12-06 and earlier,
+say instead that the app is damaged and should be moved to the Trash, and **Privacy & Security**
+offers no **Open Anyway**. Those builds carried no signature at all. The app is not damaged. In
+Terminal (Applications, Utilities), type:
+
+```
+xattr -dr com.apple.quarantine "/Applications/Aether HF.app"
+```
+
+Then open it as any other app.
 
 [Installing Aether HF](../user/install.md) has the details: checking a download against
 `SHA256SUMS`, where each system keeps its files, updating, going back to an earlier version and
@@ -251,7 +269,9 @@ On the first start the window opens on **Setup**, because the callsign is still 
 Before anything else, a window asks about **debug mode**. While Aether is in its field trials,
 each session a program runs through your station is sent to the Aether project, with its audio,
 so problems on real paths can be found. Nothing is sent until you choose **Keep it on** or
-**Turn it off**. You can change it later in [Step 5](#step-5-application-settings).
+**Turn it off**. You can change it later in [Step 5](#step-5-application-settings). The answer goes
+to the modem: if the window loses the modem (the header says **Not connected**), it closes, and it
+asks again once the modem is back.
 
 ![The debug mode window over the Setup tab: what is sent, when, and to whom, with Keep it on and Turn it off](screens/debug-mode.png)
 
@@ -2056,3 +2076,5 @@ in `CONTRIBUTING.md` and `docs/MAINTAINING.md`.
 | 1.43.0 | 2026-12-05 | [Step 4](#step-4-modem-settings): the identifier of a call or probe that led to no session goes on the dial the call or probe went on, Aether tuning the radio back there and returning it after; the banner names the dial when the radio is elsewhere. Three of KG9NI's seven such identifiers went out on another band (2026-12-05). |
 | 1.44.0 | 2026-12-05 | [RadioPost](#23-radiopost): RadioPost on another computer of the station's network, with `[control] bind` and a `token` in `station.toml` and the same token in RadioPost's **Token** box (RadioPost 0.1.0-beta.51); Aether's own window from there through SSH. [Troubleshooting](#28-troubleshooting): what RadioPost says when the token is missing or wrong, and when it cannot reach Aether. |
 | 1.45.0 | 2026-12-06 | [Radio dial](#radio-dial): a scan whose radio answers nothing at all, as when rigctld has closed, keeps its dials and waits, its row saying **radio not answering**, and goes on by itself when the radio answers again; it had dropped its dials one by one and ended (ADR-0129 §19). |
+| 1.46.0 | 2026-12-06 | [Installing Aether](#4-installing-aether): on macOS, the app is opened the first time from **System Settings**, **Privacy & Security**, **Open Anyway**; the macOS app now carries an ad-hoc signature. Aether HF 0.2.0-beta.193 and earlier, and the nightly builds of 2026-12-06 and earlier, carried none, and macOS calls them damaged; the chapter gives the Terminal command that opens them. The `xattr` command had been the only advice for every build. macOS now asks once whether Aether HF may use the microphone, since it counts the radio's sound card as one: **Allow**, or **Privacy & Security**, **Microphone** later. The app had given macOS no reason for the request, and macOS refuses audio input to an app that gives none. |
+| 1.46.1 | 2026-12-07 | [Your first contact](#5-your-first-contact-in-brief): the debug mode window closes when the window loses the modem, and asks again once the modem is back. It had stayed over every tab, its buttons answering only *not connected to the modem*, at a first start on a Mac whose modem answered once and went. |

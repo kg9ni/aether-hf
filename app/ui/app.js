@@ -117,6 +117,11 @@ function setLink(up) {
     setLamp("lamp-ptt", false, "Transmitter off");
     setLamp("lamp-rx", false, "Nothing arriving");
     setLamp("lamp-busy", false, "Channel clear");
+    // Debug mode's question is answered to the modem: left open over a panel that lost it,
+    // it held every tab with no way past it (a first start on a Mac, 2026-12-07). It asks
+    // again with the first status once the modem is back.
+    const debugDialog = $("debug-dialog");
+    if (debugDialog.open) debugDialog.close();
   }
   for (const id of [
     "btn-connect",

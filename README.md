@@ -21,8 +21,8 @@ one-step setup of the program, the drive, and what to do when something is wrong
 
 > **Status: beta, on the air.** Signed builds ship from
 > [Releases](https://github.com/KK4ODA/aether-hf/releases) (`0.2.0-beta.182` at the time of
-> writing): a Windows installer, Linux `.deb` and AppImage packages, an unsigned macOS build for
-> Apple Silicon, and the standalone `aetherd` daemon for gateways, with in-place updates on a
+> writing): a Windows installer, Linux `.deb` and AppImage packages, a macOS build for Apple
+> Silicon not signed by Apple, and the standalone `aetherd` daemon for gateways, with in-place updates on a
 > beta channel. Aether has been on the air with other stations on 80 m and 40 m since
 > 2026-09-23: conversations, Test sessions, Winlink through an Aether gateway since
 > 2026-11-06, RadioPost mail since 2026-11-12, VarAC, and Winlink Express peer to peer since
@@ -670,7 +670,7 @@ cover everything else it does.
   the rules, the radio interface (sound card, keying and CAT), the receive level and the
   modem's settings; the Session tab's *Set drive* sets the transmit level against the rig's ALC.
   The Windows installer is not yet Authenticode-signed, so SmartScreen will ask, and the macOS
-  build is unsigned and untested on a real Mac — the guide says how to open it.
+  build is not signed by Apple and untested on a real Mac: the guide says how to open it.
 * **Testing on the air:** [`docs/user/tester-guide.md`](docs/user/tester-guide.md) is the one
   page a tester needs: install, set up, connect through Winlink Express, Pat or VarAC, and what
   debug mode sends.

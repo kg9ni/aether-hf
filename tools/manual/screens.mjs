@@ -1133,17 +1133,30 @@ function pageWorld(D) {
   }
 
   const sockets = [];
+  // for panel_check.mjs: the modem stopped, as a daemon that exits: no connection opens
+  let modemDown = false;
   class FakeSocket extends EventTarget {
     constructor(url) {
       super();
       this.url = url;
       this.readyState = 0;
+      if (modemDown) {
+        setTimeout(() => this.drop(), 0);
+        return;
+      }
       sockets.push(this);
       setTimeout(() => {
         this.readyState = 1;
         this.dispatchEvent(new Event("open"));
         if (sockets.length === 1) begin();
       }, 0);
+    }
+
+    // the modem went: closed from its side, as the browser says it
+    drop() {
+      if (this.readyState === 3) return;
+      this.readyState = 3;
+      this.dispatchEvent(new Event("close"));
     }
 
     send(text) {
@@ -1169,6 +1182,15 @@ function pageWorld(D) {
 
   const push = (event, data) => {
     for (const socket of sockets) socket.deliver({event, data});
+  };
+  // for panel_check.mjs: the modem stops, every connection closing and none opening until it
+  // is back; the panel keeps trying, as it does when the daemon exits
+  S.modemGone = () => {
+    modemDown = true;
+    for (const socket of sockets) socket.drop();
+  };
+  S.modemBack = () => {
+    modemDown = false;
   };
   // for panel_check.mjs: change what the station reports from now on, as a metrics event would
   S.metrics = (patch) => {

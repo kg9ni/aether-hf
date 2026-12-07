@@ -1,6 +1,6 @@
 # ADR-0103: A called program hears its acceptance keyed before CONNECTED
 
-**Status:** accepted, 2026-11-07, the author's go; §2.3 amended 2026-11-08 (§5). Amends ADR-0096
+**Status:** accepted, 2026-11-07, the author's go; §2.3 amended 2026-11-08 (§5); the harness's check amended 2026-12-06 (§6). Amends ADR-0096
 §2.3 (which keyings a program that keys nothing hears). Host adapter only (`core/aetherd/src/host/server.rs`): **no wire
 change, no model change, no configuration key.** It also logs the data port's connections
 (§2.4), which changes no behaviour.
@@ -162,3 +162,25 @@ Tests: `a_program_with_listen_off_hears_the_acceptance_keyed_once_it_listens` (i
 station does. Harness: both scenarios over six draws each pass, 12 of 12; no call in them landed in
 a deaf blip on this machine (every hold was for the end of a window), so the unit tests are what
 hold the late tell, and the Windows runners' quick set is where the race shows.
+
+## 6. Amendment, 2026-12-06: the call told again after CANCELPENDING
+
+The harness's check (§3) counted only a `PTT ON` after the latest `PENDING`. A call can be told
+twice. When the program's `LISTEN OFF` crosses the `PENDING` the adapter says `CANCELPENDING`, then
+tells the call again once the program listens (ADR-0100 §4). The acceptance keys under the first
+`PENDING`, and the program hears that keying as it goes. By §5's rule a keying already told is not
+told again, so the program heard `PENDING`, `PTT ON`, `CANCELPENDING`, `PENDING`, `CONNECTED`, with
+the `PTT OFF` before or after the second `PENDING`. The Trimode stand-in called each such call a
+fault: 4 runs of the nightly's soak (2026-12-01, 12-04, 12-06) and 18 calls of the weekly's gateway
+day of 2026-12-06. Every one of the 22 was this sequence. The key was still up at the second
+`PENDING` in 8 of them and already released in 14 (a 2300 Hz acceptance lasts about 0.8 s).
+
+The stand-in now carries a `PTT ON` told under a `PENDING` that `CANCELPENDING` withdrew over to
+the next `PENDING`, once (`Host.keyed_before_cancel`). Nothing in the adapter changes. Replayed on
+the 40 program traces of those runs, the old rule finds the 22 faults and the new one none. Five
+planted traces still fault: no keying at all; a keying released before the `PENDING`; a call
+withdrawn with no keying and told again; a keying before a `PENDING` that was then withdrawn; and
+a later new call after a withdrawn one was connected. Not checked: how the real Trimode takes a
+`CONNECTED` after `CANCELPENDING` with its acceptance's keying heard only before it. Its *No PTT
+from Vara* check times from the last `PTT` it heard (the Trimode bench, 2026-11-07); in the 22
+calls the acceptance's `PTT ON` came 1.4–2.7 s before `CONNECTED`.

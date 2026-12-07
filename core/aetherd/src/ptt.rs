@@ -473,6 +473,13 @@ const KEY_BOUND: std::time::Duration = std::time::Duration::from_millis(1200);
 const READ_BOUND: std::time::Duration = std::time::Duration::from_millis(300);
 /// How long the run loop waits for the radio to be tuned and read back.
 const TUNE_BOUND: std::time::Duration = std::time::Duration::from_millis(2500);
+/// How long `rigctld` is given to answer a change of frequency, its other commands keeping the
+/// wait the station opens it with (ADR-0129 §20). Hamlib answers `F` only once the rig has taken
+/// it: through rigctld at 127.0.0.1:4532, KK4ODA-1's FTDX10 answered none of 147 scan moves
+/// within 500 ms on 2026-12-06, while the dial read a fifth of a second later showed every one
+/// taken. Under [`TUNE_BOUND`], so the keying thread's answer still reaches the run loop.
+pub const RIGCTLD_TUNE_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+const _: () = assert!(RIGCTLD_TUNE_WAIT.as_millis() < TUNE_BOUND.as_millis());
 /// How often the keying thread, with nothing of the run loop's to do, looks for a background
 /// reading to take: the reading waits at most this long, a key not at all.
 const READINGS_LOOK: std::time::Duration = std::time::Duration::from_millis(20);
@@ -1247,18 +1254,23 @@ impl Ptt for BrokenPtt {
 pub struct RigctldPtt {
     address: String,
     timeout: std::time::Duration,
+    /// How long a change of frequency is waited for: [`RIGCTLD_TUNE_WAIT`], or `timeout` when
+    /// that is longer.
+    tune_wait: std::time::Duration,
     stream: Option<std::net::TcpStream>,
     /// The rig refused `PKTUSB`: its plain sideband is its mode.
     no_data_mode: bool,
 }
 
 impl RigctldPtt {
-    /// Point at a running `rigctld`, conventionally `127.0.0.1:4532`.
+    /// Point at a running `rigctld`, conventionally `127.0.0.1:4532`. `timeout` bounds each
+    /// exchange but a change of frequency, which waits [`RIGCTLD_TUNE_WAIT`] at least.
     #[must_use]
     pub fn new(address: &str, timeout: std::time::Duration) -> Self {
         Self {
             address: address.to_owned(),
             timeout,
+            tune_wait: timeout.max(RIGCTLD_TUNE_WAIT),
             stream: None,
             no_data_mode: false,
         }
@@ -1328,13 +1340,26 @@ impl RigctldPtt {
     }
 
     fn command(&mut self, line: &str) -> Result<(), PttError> {
+        self.command_within(line, self.timeout)
+    }
+
+    /// Send a command and take its `RPRT`, waiting up to `wait` for it. The connection's own
+    /// wait is put back after, so only this answer is given longer.
+    fn command_within(&mut self, line: &str, wait: std::time::Duration) -> Result<(), PttError> {
         use std::io::{BufRead, BufReader, Write};
 
+        let timeout = self.timeout;
         let result = (|| -> Result<(), PttError> {
             let stream = self.connect()?;
             stream
                 .write_all(line.as_bytes())
                 .map_err(|e| PttError::Backend(format!("write: {e}")))?;
+            let longer = wait != timeout;
+            if longer {
+                stream
+                    .set_read_timeout(Some(wait))
+                    .map_err(|e| PttError::Backend(format!("timeouts: {e}")))?;
+            }
             let mut reply = String::new();
             let mut reader = BufReader::new(
                 stream
@@ -1344,6 +1369,11 @@ impl RigctldPtt {
             reader
                 .read_line(&mut reply)
                 .map_err(|e| PttError::Backend(format!("read: {e}")))?;
+            if longer {
+                stream
+                    .set_read_timeout(Some(timeout))
+                    .map_err(|e| PttError::Backend(format!("timeouts: {e}")))?;
+            }
             // `RPRT 0` is success; a soft error is the rig or the daemon answering no, the rest
             // the exchange failing on the way (a timeout, the bus)
             match reply.trim().strip_prefix("RPRT ") {
@@ -1402,8 +1432,10 @@ impl Ptt for RigctldPtt {
     }
 
     fn set_frequency_hz(&mut self, hz: u64) -> Result<(), PttError> {
-        // `F` is set_freq; the daemon answers `RPRT 0` when the rig took it
-        self.command(&format!("F {hz}\n"))
+        // `F` is set_freq; the daemon answers `RPRT 0` when the rig took it, which can take
+        // longer than a key (ADR-0129 §20)
+        let wait = self.tune_wait;
+        self.command_within(&format!("F {hz}\n"), wait)
     }
 
     fn s_meter(&mut self) -> Option<SMeter> {
@@ -2650,6 +2682,58 @@ mod tests {
             }
         });
         address
+    }
+
+    /// A stand-in for `rigctld` whose rig is slow: every command is answered `RPRT 0` after
+    /// `delay`, on one connection after another.
+    fn rigctld_slow(delay: std::time::Duration) -> String {
+        use std::io::{BufRead, BufReader, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = listener.local_addr().expect("address").to_string();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                let mut writer = stream.try_clone().expect("clone");
+                for line in BufReader::new(stream).lines() {
+                    if line.is_err() {
+                        break;
+                    }
+                    std::thread::sleep(delay);
+                    if writer.write_all(b"RPRT 0\n").is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        address
+    }
+
+    /// A change of frequency waits longer for rigctld than a key does (ADR-0129 §20): KK4ODA-1's
+    /// FTDX10 through rigctld answered none of 147 scan moves within the 500 ms a key is given,
+    /// though it took every one. The longer wait is that answer's alone: a key on the same
+    /// connection after it is still given up on at 500 ms.
+    #[test]
+    fn rigctld_is_given_longer_to_answer_a_change_of_frequency() {
+        let wait = std::time::Duration::from_millis(500);
+        let mut rig = RigctldPtt::new(&rigctld_slow(std::time::Duration::from_millis(900)), wait);
+        rig.set_frequency_hz(3_590_000)
+            .expect("taken, answered in 0.9 s");
+        let asked = std::time::Instant::now();
+        assert!(matches!(rig.key(), Err(PttError::Backend(_))));
+        let waited = asked.elapsed();
+        assert!(
+            waited < std::time::Duration::from_millis(800),
+            "the key waited {waited:?}"
+        );
+        assert_eq!(
+            RigctldPtt::new("127.0.0.1:4532", wait).tune_wait,
+            RIGCTLD_TUNE_WAIT
+        );
+        assert_eq!(
+            RigctldPtt::new("127.0.0.1:4532", std::time::Duration::from_secs(2)).tune_wait,
+            std::time::Duration::from_secs(2)
+        );
     }
 
     /// A tune the radio refused is told from one it did not answer: a scan leaves the first dial
