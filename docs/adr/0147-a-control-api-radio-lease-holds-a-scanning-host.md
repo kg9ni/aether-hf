@@ -27,10 +27,12 @@ A WebSocket control client may:
 - `radio.hold { reason? }` — this connection holds the radio lease;
 - `radio.release` — clear a lease this connection holds.
 
-Refused `busy` when the engine is not Idle, the station is transmitting, a host-owned session
-or call is under way, or another connection already holds the lease. Refused `unsupported` on
-a one-shot `POST` (no connection to own the lease). Auto-release when the connection closes
-(same spirit as scan ownership, ADR-0129).
+Refused `busy` when the engine is not Idle, the station is transmitting, another linbpq HF
+port owns the radio (`bpq_share`), or another connection already holds the lease. A leftover
+`claims.owner` after Idle (status hides it) must **not** refuse hold — that sticky HostOwns
+path locked RadioPost out of tune until aetherd restart (KG9NI 2026-12-07). Refused
+`unsupported` on a one-shot `POST` (no connection to own the lease). Auto-release when the
+connection closes (same spirit as scan ownership, ADR-0129).
 
 `status.radio` and a `radio` event carry `{ held, by, app, reason, since_ms }`.
 

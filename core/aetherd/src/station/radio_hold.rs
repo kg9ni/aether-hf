@@ -40,6 +40,9 @@ pub enum HoldRefusal {
     /// The radio is keyed.
     Transmitting,
     /// A host-owned call or session is under way.
+    ///
+    /// Kept for error-shape stability; Idle + leftover `claims.owner` must not produce
+    /// this (see `radio_hold`). Live host sessions refuse as [`Self::Busy`] instead.
     HostOwns,
     /// Another connection already holds the lease.
     HeldBy(String),
@@ -121,12 +124,11 @@ impl<P: Ptt> Station<P> {
                 return Err(HoldRefusal::Busy("a session is ending".into()));
             }
         }
-        if self
-            .owner()
-            .is_some_and(|who| who.kind == ConnectionKind::Host)
-        {
-            return Err(HoldRefusal::HostOwns);
-        }
+        // Do **not** refuse on lingering `claims.owner` while Idle. That field is kept
+        // after a session on purpose ("whose it was, until the next"); `status` hides it
+        // when Idle. Treating a leftover Host owner as HostOwns blocked RadioPost
+        // `radio.hold` / tune after every linbpq call until aetherd was restarted
+        // (KG9NI 2026-12-07). Real host sessions are already Busy above.
         // Another linbpq HF modem (Mercury, data2g, …) may already own the radio.
         if let Some(why) = crate::bpq_share::foreign_hf_busy() {
             return Err(HoldRefusal::Busy(why));
